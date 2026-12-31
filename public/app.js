@@ -1,7 +1,7 @@
 import { Chess } from "./vendor/chess.js";
 import { createEngine } from "./engine.js";
 import { playSound } from "./sound.js";
-import { LEVELS, arrowPoints, exportPgn, finalScore, material, moveLabel, parseGame, scoreText, towards, undoCount, winPercent } from "./logic.js";
+import { LEVELS, arrowPoints, bookLength, exportPgn, finalScore, material, moveLabel, parseGame, scoreText, towards, undoCount, winPercent } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const PIECES = { p: "piyon", n: "at", b: "fil", r: "kale", q: "vezir", k: "şah" };
@@ -11,6 +11,7 @@ const ICONS = {
     "En iyi": "best",
     "Çok iyi": "excellent",
     "İyi": "good",
+    "Kitap": "book",
     "Kusurlu (?!)": "inaccuracy",
     "Hata (?)": "mistake",
     "Büyük hata (??)": "blunder",
@@ -22,6 +23,8 @@ let game = new Chess();
 let moves = []; // moves, fens and pgn mirror the game; chess.js replays everything to list them
 let fens = [game.fen()];
 let pgn = "";
+let book = new Set(); // hashes of known opening positions, see book.js
+let bookMoves = 0; // the first moves of the game that are in it
 let color = "w";
 let level = 3;
 let showEval = false;
@@ -55,6 +58,7 @@ function refresh(){
     moves = game.history({ verbose: true });
     fens = [moves[0]?.before ?? game.fen(), ...moves.map(move => move.after)];
     pgn = game.pgn();
+    bookMoves = bookLength(fens, book);
 }
 
 function shownPly(){
@@ -390,7 +394,9 @@ function labelAt(i){
     const before = evals[fens[i]];
     const after = scoreAt(i + 1);
     if(!moves[i] || !before || !after) return undefined;
-    return isForced(fens[i]) ? "" : moveLabel(moves[i], before, after);
+    const label = isForced(fens[i]) ? "" : moveLabel(moves[i], before, after);
+    // Even named openings contain blunders, those keep their mark.
+    return i < bookMoves && label !== "Hata (?)" && label !== "Büyük hata (??)" ? "Kitap" : label;
 }
 
 // Fills a <b> with the icon of a label, or empties it.
@@ -726,3 +732,10 @@ restoreSettings();
 restore();
 applySettings();
 changed();
+
+// Without the book the page still works, opening moves just get the usual labels.
+fetch("/book.bin").then(response => response.ok ? response.arrayBuffer() : Promise.reject()).then(data => {
+    book = new Set(new Uint32Array(data));
+    bookMoves = bookLength(fens, book);
+    render();
+}).catch(() => {});
