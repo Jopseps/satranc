@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <meta name="color-scheme" content="light dark">
+    <title>Satranç</title>
+    <link rel="icon" href="/pieces/wN.svg">
+    <style>
+        body{ font-family: sans-serif; max-width: 70rem; margin: 1rem auto; padding: 0 1rem; }
+        main{ display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
+        #play{ display: flex; gap: .4rem; width: min(100%, 36rem, 90vh); }
+        #panel{ flex: 1 1 18rem; min-width: 0; }
+        #board{ flex: 1; aspect-ratio: 1; display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); touch-action: none; user-select: none; -webkit-user-select: none; }
+        #board button{ position: relative; border: 0; border-radius: 0; padding: 0; min-width: 0; min-height: 0; background: #f0d9b5; }
+        #board button.dark{ background: #b58863; }
+        #board button.last{ background: #cdd26a; }
+        #board button.dark.last{ background: #aaa23a; }
+        #board button.check{ background: #e8584f; }
+        #board button.selected{ background: #829769; }
+        #board button.hint{ background: #6fa8dc; }
+        #board button.target::after{ content: ""; position: absolute; inset: 35%; border-radius: 50%; background: #14551e99; }
+        #board button.target.full::after{ inset: 4%; background: none; border: .25rem solid #14551e99; }
+        #board button:focus-visible{ outline: 3px solid #1a5fb4; outline-offset: -3px; }
+        #board img{ display: block; width: 100%; height: 100%; pointer-events: none; }
+        #board img.dragged{ position: relative; z-index: 1; }
+        #bar{ width: .9rem; display: flex; flex-direction: column-reverse; background: #404040; outline: 1px solid gray; }
+        #bar.flipped{ flex-direction: column; }
+        #fill{ background: #fff; height: 50%; transition: height .3s; }
+        [hidden]{ display: none !important; }
+        #moves{ max-height: 20rem; overflow-y: auto; padding-left: 3rem; }
+        #moves button{ font: inherit; color: inherit; background: none; border: 0; padding: .2rem .3rem; cursor: pointer; }
+        #moves button[aria-current]{ outline: 2px solid; outline-offset: -2px; }
+        textarea{ width: 100%; box-sizing: border-box; }
+        dialog img{ width: 4rem; }
+    </style>
+</head>
+<body>
+    <h1>Satranç</h1>
+    <main>
+        <div id="play">
+            <div id="bar" aria-hidden="true" hidden><div id="fill"></div></div>
+            <div id="board" role="group" aria-label="Satranç tahtası"></div>
+        </div>
+        <div id="panel">
+            <p id="status" role="status"></p>
+            <p>
+                <button id="undo">Geri al</button>
+                <button id="hint">İpucu</button>
+                <button id="back" aria-label="Önceki hamleyi göster">◀</button>
+                <button id="forward" aria-label="Sonraki hamleyi göster">▶</button>
+            </p>
+            <p><label><input id="show-eval" type="checkbox"> Değerlendirme</label> <output id="score"></output></p>
+            <ol id="moves"></ol>
+
+            <form id="new">
+                <label>Renk <select id="color"><option value="w">Beyaz</option><option value="b">Siyah</option></select></label>
+                <label>Seviye <select id="level"></select></label>
+                <button>Yeni oyun</button>
+            </form>
+
+            <p>
+                <button id="copy-pgn">PGN kopyala</button>
+                <button id="copy-fen">FEN kopyala</button>
+            </p>
+            <form id="load">
+                <label>PGN veya FEN yapıştır <textarea id="text" rows="3" required></textarea></label>
+                <button>Yükle</button> (yukarıdaki renk ve seviyeyle)
+            </form>
+            <p id="message" role="status"></p>
+            <p><a href="https://github.com/Jopseps/satranc-jopseps-com">Kaynak kodu</a></p>
+        </div>
+    </main>
+
+    <dialog id="promotion" aria-label="Terfi taşını seç">
+        <form method="dialog"></form>
+    </dialog>
+    <script type="module" src="/app.js"></script>
+</body>
+</html>
