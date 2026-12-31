@@ -1,79 +1,130 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-board="gray">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width">
-    <meta name="color-scheme" content="light dark">
+    <!-- The page has its own dark theme; Dark Reader makes the black pieces unreadable. -->
+    <meta name="darkreader-lock">
     <title>Satranç</title>
     <link rel="icon" href="/pieces/wN.svg">
-    <style>
-        body{ font-family: sans-serif; max-width: 70rem; margin: 1rem auto; padding: 0 1rem; }
-        main{ display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
-        #play{ display: flex; gap: .4rem; width: min(100%, 36rem, 90vh); }
-        #panel{ flex: 1 1 18rem; min-width: 0; }
-        #board{ flex: 1; aspect-ratio: 1; display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); touch-action: none; user-select: none; -webkit-user-select: none; }
-        #board button{ position: relative; border: 0; border-radius: 0; padding: 0; min-width: 0; min-height: 0; background: #f0d9b5; }
-        #board button.dark{ background: #b58863; }
-        #board button.last{ background: #cdd26a; }
-        #board button.dark.last{ background: #aaa23a; }
-        #board button.check{ background: #e8584f; }
-        #board button.selected{ background: #829769; }
-        #board button.hint{ background: #6fa8dc; }
-        #board button.target::after{ content: ""; position: absolute; inset: 35%; border-radius: 50%; background: #14551e99; }
-        #board button.target.full::after{ inset: 4%; background: none; border: .25rem solid #14551e99; }
-        #board button:focus-visible{ outline: 3px solid #1a5fb4; outline-offset: -3px; }
-        #board img{ display: block; width: 100%; height: 100%; pointer-events: none; }
-        #board img.dragged{ position: relative; z-index: 1; }
-        #bar{ width: .9rem; display: flex; flex-direction: column-reverse; background: #404040; outline: 1px solid gray; }
-        #bar.flipped{ flex-direction: column; }
-        #fill{ background: #fff; height: 50%; transition: height .3s; }
-        [hidden]{ display: none !important; }
-        #moves{ max-height: 20rem; overflow-y: auto; padding-left: 3rem; }
-        #moves button{ font: inherit; color: inherit; background: none; border: 0; padding: .2rem .3rem; cursor: pointer; }
-        #moves button[aria-current]{ outline: 2px solid; outline-offset: -2px; }
-        textarea{ width: 100%; box-sizing: border-box; }
-        dialog img{ width: 4rem; }
-    </style>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-    <h1>Satranç</h1>
+    <svg hidden>
+        <g id="question" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.4 8.7a3.6 3.6 0 1 1 5.4 3.1c-1.2.7-1.8 1.4-1.8 2.9"/><path d="M12 18.6v.01"/></g>
+        <symbol id="best" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3.6l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9-4.3-4.1 5.9-.8z"/></symbol>
+        <symbol id="excellent" viewBox="0 0 24 24"><path fill="currentColor" d="M4 10.8h3.3v8.7H4zM8.8 10.8l3.4-7c1.5 0 2.4 1 2.4 2.4V9h4.2c1.2 0 2 1.1 1.7 2.2l-1.6 6.5c-.3 1.1-1.2 1.8-2.3 1.8H8.8z"/></symbol>
+        <symbol id="good" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" d="M5.8 12.6l4.2 4.2 8.4-9.2"/></symbol>
+        <symbol id="inaccuracy" viewBox="0 0 24 24"><use href="#question" x="-3.6"/><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" d="M17.8 5.4v8.9M17.8 18.6v.01"/></symbol>
+        <symbol id="mistake" viewBox="0 0 24 24"><use href="#question"/></symbol>
+        <symbol id="blunder" viewBox="0 0 24 24"><use href="#question" x="-5.6"/><use href="#question" x="5.6"/></symbol>
+        <symbol id="step" viewBox="0 0 24 24"><path fill="currentColor" d="M16.5 5v14L6.5 12z"/></symbol>
+        <symbol id="jump-end" viewBox="0 0 24 24"><path fill="currentColor" d="M5 5h2.6v14H5zM19 5v14L9 12z"/></symbol>
+        <symbol id="undo-icon" viewBox="0 0 24 24"><path class="line" d="M9 6.5L4 11.5l5 5M4.5 11.5H14a5.5 5.5 0 0 1 5.5 5.5v1.5"/></symbol>
+        <symbol id="hint-icon" viewBox="0 0 24 24"><path class="line" d="M9.5 18h5M10.5 21h3M9.2 15.2C7.4 14.1 6.2 12.4 6.2 10.2a5.8 5.8 0 0 1 11.6 0c0 2.2-1.2 3.9-3 5V18H9.2z"/></symbol>
+        <symbol id="eval-icon" viewBox="0 0 24 24"><path class="line" d="M5 19.5v-6M12 19.5v-15M19 19.5v-10"/></symbol>
+        <symbol id="menu-icon" viewBox="0 0 24 24"><path class="line" d="M4 6.5h16M4 12h16M4 17.5h16"/></symbol>
+    </svg>
     <main>
+        <div id="bot">Stockfish <small id="bot-level"></small> <small id="bot-taken"></small> <small id="bot-lead"></small></div>
         <div id="play">
             <div id="bar" aria-hidden="true" hidden><div id="fill"></div></div>
             <div id="board" role="group" aria-label="Satranç tahtası"></div>
         </div>
-        <div id="panel">
-            <p id="status" role="status"></p>
-            <p>
-                <button id="undo">Geri al</button>
-                <button id="hint">İpucu</button>
-                <button id="back" aria-label="Önceki hamleyi göster">◀</button>
-                <button id="forward" aria-label="Sonraki hamleyi göster">▶</button>
-            </p>
-            <p><label><input id="show-eval" type="checkbox"> Değerlendirme</label> <output id="score"></output></p>
-            <ol id="moves"></ol>
+        <div id="you">Sen <small id="you-taken"></small> <small id="you-lead"></small> <span id="status" role="status"></span> <button id="jump" hidden></button></div>
 
-            <form id="new">
-                <label>Renk <select id="color"><option value="w">Beyaz</option><option value="b">Siyah</option></select></label>
-                <label>Seviye <select id="level"></select></label>
-                <button>Yeni oyun</button>
-            </form>
+        <p id="said" role="status"></p>
 
-            <p>
-                <button id="copy-pgn">PGN kopyala</button>
-                <button id="copy-fen">FEN kopyala</button>
-            </p>
-            <form id="load">
-                <label>PGN veya FEN yapıştır <textarea id="text" rows="3" required></textarea></label>
-                <button>Yükle</button> (yukarıdaki renk ve seviyeyle)
-            </form>
-            <p id="message" role="status"></p>
-            <p><a href="https://github.com/Jopseps/satranc-jopseps-com">Kaynak kodu</a></p>
+        <ol id="moves" aria-label="Hamleler"></ol>
+        <div id="tools">
+            <button id="undo"><svg aria-hidden="true"><use href="#undo-icon"/></svg>Geri al</button>
+            <button id="hint"><svg aria-hidden="true"><use href="#hint-icon"/></svg>İpucu</button>
+            <button id="show-eval" title="Değerlendirme" aria-pressed="false"><svg aria-hidden="true"><use href="#eval-icon"/></svg><output id="score" aria-live="off">Analiz</output></button>
         </div>
+        <div id="nav">
+            <button id="first" title="İlk hamle" aria-label="İlk hamle"><svg><use href="#jump-end"/></svg></button>
+            <button id="back" title="Önceki hamle" aria-label="Önceki hamle"><svg><use href="#step"/></svg></button>
+            <button id="forward" title="Sonraki hamle" aria-label="Sonraki hamle"><svg class="mirror"><use href="#step"/></svg></button>
+            <button id="last" title="Son hamle" aria-label="Son hamle"><svg class="mirror"><use href="#jump-end"/></svg></button>
+            <button id="menu" title="Ayarlar" aria-label="Ayarlar"><svg><use href="#menu-icon"/></svg></button>
+        </div>
+        <button id="new" class="strong">Yeni oyun</button>
+
+        <footer><a href="https://github.com/Jopseps/satranc-jopseps-com">Kaynak kodu</a></footer>
     </main>
 
+    <dialog id="setup" aria-labelledby="setup-title">
+        <form id="setup-form">
+            <h2 id="setup-title">Yeni oyun</h2>
+            <fieldset>
+                <legend>Renk</legend>
+                <label><input type="radio" name="color" value="w">Beyaz</label>
+                <label><input type="radio" name="color" value="b">Siyah</label>
+            </fieldset>
+            <fieldset id="levels">
+                <legend>Seviye</legend>
+            </fieldset>
+            <details id="paste">
+                <summary>PGN veya FEN'den başla</summary>
+                <textarea id="text" rows="3" aria-label="PGN veya FEN"></textarea>
+                <p id="setup-error" role="alert"></p>
+            </details>
+            <p id="setup-warning">Şu anki oyun silinir.</p>
+            <div class="row">
+                <button id="cancel" class="plain" type="button">Vazgeç</button>
+                <button class="strong">Başla</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="settings" closedby="any" aria-labelledby="settings-title">
+        <form id="settings-form" method="dialog">
+            <h2 id="settings-title">Ayarlar</h2>
+            <fieldset id="boards">
+                <legend>Tahta</legend>
+                <label><input type="radio" name="board" value="gray"><i data-board="gray"></i>Gri</label>
+                <label><input type="radio" name="board" value="brown"><i data-board="brown"></i>Kahve</label>
+                <label><input type="radio" name="board" value="green"><i data-board="green"></i>Yeşil</label>
+                <label><input type="radio" name="board" value="blue"><i data-board="blue"></i>Mavi</label>
+            </fieldset>
+            <fieldset>
+                <legend>Tema</legend>
+                <label><input type="radio" name="theme" value="">Sistem</label>
+                <label><input type="radio" name="theme" value="light">Açık</label>
+                <label><input type="radio" name="theme" value="dark">Koyu</label>
+            </fieldset>
+            <label class="setting">Ses <input type="range" name="volume" min="0" max="1" step=".05"></label>
+            <label class="setting"><span>Tahtada hamle rozetleri <small>Analiz açıkken</small></span> <input type="checkbox" name="badges"></label>
+            <label class="setting">Olası hamleler <input type="checkbox" name="targets"></label>
+            <label class="setting">Koordinatlar <input type="checkbox" name="coordinates"></label>
+            <label class="setting">Taş animasyonu <input type="checkbox" name="animation"></label>
+            <div class="row even">
+                <button id="copy-pgn" class="plain" type="button">PGN kopyala</button>
+                <button id="copy-fen" class="plain" type="button">FEN kopyala</button>
+            </div>
+            <p id="message" role="status"></p>
+            <button class="strong">Tamam</button>
+        </form>
+    </dialog>
+    <dialog id="result" aria-labelledby="result-title">
+        <h2 id="result-title"></h2>
+        <p id="result-reason"></p>
+        <p id="result-progress"></p>
+        <table id="result-table">
+            <thead><tr><td></td><th scope="col">Sen</th><th scope="col">Stockfish</th></tr></thead>
+            <tbody id="result-rows"></tbody>
+        </table>
+        <button id="result-again" class="strong">Tekrar oyna</button>
+        <div class="row">
+            <button id="result-review" class="plain">Hamlelere bak</button>
+            <button id="result-new" class="plain">Seviye değiştir</button>
+        </div>
+    </dialog>
     <dialog id="promotion" aria-label="Terfi taşını seç">
-        <form method="dialog"></form>
+        <form method="dialog">
+            <div id="promotion-pieces"></div>
+            <button value="">Vazgeç</button>
+        </form>
     </dialog>
     <script type="module" src="/app.js"></script>
 </body>
