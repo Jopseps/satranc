@@ -1,32 +1,66 @@
 import { parseScore } from "./logic.js";
 
-// Runs one search at a time on a UCI worker; later calls wait for their turn.
-export function createEngine(worker){
-    let queue = Promise.resolve();
+function movesFromStart(game){
+    const moves = game.history({ verbose: true });
+    return moves.length ? `${moves[0].before} moves ${moves.map(move => move.lan).join(" ")}` : game.fen();
+}
 
-    function run({ fen, skill, go, fresh }){
+const LIVE_DEPTH = 8; // shallower scores jump around too much to show
+
+// Runs one search at a time on a UCI worker; later calls wait for their turn.
+// setFailed(true) is called if the engine doesn't start; a failed .wasm download fires no worker error.
+export function createEngine(worker, setFailed = () => {}){
+    let queue = Promise.resolve();
+    let generation = 0; // searches from before the last clear() are unwanted
+    let onLine = () => {};
+    let timer = setTimeout(() => setFailed(true), 20000);
+
+    worker.onerror = () => setFailed(true);
+    worker.onmessage = ({ data }) => {
+        if(timer){
+            clearTimeout(timer);
+            timer = null;
+            setFailed(false); // it was only slow
+        }
+        onLine(data);
+    };
+    worker.postMessage("uci"); // always answered, so the timer is only about loading
+
+    // Resolves to null when cleared: a stopped search is too shallow to keep.
+    function run({ position, turn, skill, go, fresh, onScore }, wanted){
+        if(!wanted()) return null;
         return new Promise(resolve => {
-            const turn = fen.split(" ")[1];
             let score = null;
-            worker.onmessage = ({ data }) => {
-                score = parseScore(data, turn) ?? score;
-                if(data.startsWith("bestmove")) resolve({ score, best: data.split(" ")[1] });
+            onLine = data => {
+                const newScore = parseScore(data, turn);
+                if(newScore){
+                    score = newScore;
+                    const depth = Number(/ depth (\d+)/.exec(data)[1]);
+                    if(wanted() && (depth >= LIVE_DEPTH || score.mate !== undefined)) onScore?.(score);
+                }
+                if(data.startsWith("bestmove")) resolve(wanted() ? { score, best: data.split(" ")[1] } : null);
             };
             if(fresh) worker.postMessage("ucinewgame");
             worker.postMessage(`setoption name Skill Level value ${skill}`);
-            worker.postMessage(`position fen ${fen}`);
+            worker.postMessage(`position fen ${position}`);
             worker.postMessage(`go ${go}`);
         });
     }
 
     function search(options){
-        return queue = queue.then(() => run(options));
+        const mine = generation;
+        return queue = queue.then(() => run(options, () => mine === generation));
     }
 
     return {
-        analyse: fen => search({ fen, skill: 20, go: "depth 14" }),
-        // fresh: hash left over from the analysis would make a weak bot stronger.
-        // shortcut: the bot sees no earlier positions, so it can walk into a threefold; send the moves if that matters.
-        play: (fen, { skill, depth }) => search({ fen, skill, go: `depth ${depth} movetime 1500`, fresh: true }),
+        clear(){
+            generation++;
+            worker.postMessage("stop");
+        },
+        // onScore gets the scores on the way, the promise the final one. movetime is for slow phones.
+        analyse: (fen, onScore) => search({ position: fen, turn: fen.split(" ")[1], skill: 20, go: "depth 14 movetime 3000", onScore }),
+        // fresh: hash left over from deeper searches would make a weak bot stronger.
+        // The bot gets all moves, not just the position, so it knows about repetitions.
+        play: (game, { skill, depth }) => search({ position: movesFromStart(game), turn: game.turn(), skill, go: `depth ${depth} movetime 1500`, fresh: true }),
     };
 }

@@ -4,16 +4,16 @@ import { Chess } from "./vendor/chess.js";
 
 // random: chance of playing any legal move. Stockfish at its weakest still beats beginners.
 export const LEVELS = {
-    1: { skill: 0, depth: 1, random: .4 },
-    2: { skill: 0, depth: 1, random: .2 },
-    3: { skill: 0, depth: 2, random: .1 },
-    4: { skill: 3, depth: 3, random: 0 },
-    5: { skill: 6, depth: 5, random: 0 },
-    6: { skill: 9, depth: 7, random: 0 },
-    7: { skill: 12, depth: 9, random: 0 },
-    8: { skill: 15, depth: 11, random: 0 },
-    9: { skill: 18, depth: 14, random: 0 },
-    10: { skill: 20, depth: 20, random: 0 },
+    1: { name: "Kolay", skill: 0, depth: 1, random: .4 },
+    2: { name: "Kolay", skill: 0, depth: 1, random: .2 },
+    3: { name: "Orta", skill: 0, depth: 2, random: .1 },
+    4: { name: "Orta", skill: 3, depth: 3, random: 0 },
+    5: { name: "Zor", skill: 6, depth: 5, random: 0 },
+    6: { name: "Zor", skill: 9, depth: 7, random: 0 },
+    7: { name: "Çok zor", skill: 12, depth: 9, random: 0 },
+    8: { name: "Çok zor", skill: 15, depth: 11, random: 0 },
+    9: { name: "Usta", skill: 18, depth: 14, random: 0 },
+    10: { name: "Usta", skill: 20, depth: 20, random: 0 },
 };
 
 // Score in a UCI info line, or null. turn is the side to move in the searched position.
@@ -41,19 +41,38 @@ export function scoreText(score){
     if(score.over) return score.over;
     if(score.mate !== undefined) return (score.mate < 0 ? "-M" : "M") + Math.abs(score.mate);
     const pawns = (score.cp / 100).toFixed(1);
+    if(Number(pawns) === 0) return "0.0"; // not "-0.0"
     return score.cp > 0 ? "+" + pawns : pawns;
 }
 
+// decided: centipawns by which the game was already lost, or is still won.
+function mateLabel(decided){
+    if(decided > 999) return "Kusurlu (?!)";
+    if(decided > 700) return "Hata (?)";
+    return "Büyük hata (??)";
+}
+
 // before.best is the engine's choice in the position the move was played from.
+// "" means nothing worth saying.
 export function moveLabel(move, before, after){
-    if(move.lan === before.best) return "En iyi";
-    const change = winPercent(after) - winPercent(before.score);
-    const drop = move.color === "w" ? -change : change;
+    const mated = after.over && after.over !== "1/2-1/2"; // several moves can give mate
+    if(mated || move.lan === before.best) return "En iyi";
+    const sign = move.color === "w" ? 1 : -1;
+    const mateBefore = sign * (before.score.mate ?? 0);
+    const mateAfter = sign * (after.mate ?? 0);
+    // Win percent hardly moves in a decided game, so mates are judged like on Lichess:
+    // walking into one, or losing one, is a smaller mistake if the game stays just as lost or won.
+    if(mateAfter < 0 && mateBefore >= 0) return mateLabel(mateBefore > 0 ? 0 : -sign * before.score.cp);
+    if(mateBefore > 0 && mateAfter <= 0) return mateLabel(mateAfter < 0 || after.over ? 0 : sign * after.cp);
+    if(mateBefore === 1) return "Kusurlu (?!)"; // missed a mate in one
     // Lichess cutoffs: .1/.2/.3 on its -1..1 scale are 5/10/15 here.
+    const drop = sign * (winPercent(before.score) - winPercent(after));
     if(drop >= 15) return "Büyük hata (??)";
     if(drop >= 10) return "Hata (?)";
     if(drop >= 5) return "Kusurlu (?!)";
-    return "İyi";
+    // In a decided game even losing a rook costs no win percent, so there is no praise for it.
+    if(mateBefore || Math.abs(before.score.cp) >= 700) return "";
+    return drop >= 2 ? "İyi" : "Çok iyi";
 }
 
 // Plies to undo so that it is color's turn again; 0 = nothing to take back.
@@ -62,12 +81,45 @@ export function undoCount(plies, turn, color){
     return count <= plies ? count : 0;
 }
 
+const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+// White's material minus black's, in pawns.
+export function material(position){
+    return position.board().flat().reduce((sum, piece) => piece ? sum + (piece.color === "w" ? 1 : -1) * VALUES[piece.type] : sum, 0);
+}
+
+// PGN with names, date and result. Names from a pasted PGN are kept.
+export function exportPgn(game, color, level, date = new Date()){
+    const copy = new Chess();
+    copy.loadPgn(game.pgn());
+    const bot = `Stockfish 19 (seviye ${level})`;
+    const values = {
+        White: color === "w" ? "Oyuncu" : bot,
+        Black: color === "w" ? bot : "Oyuncu",
+        Date: date.toLocaleDateString("en-CA").replaceAll("-", "."),
+    };
+    for(const [name, value] of Object.entries(values)){
+        if(/^[?.]*$/.test(copy.getHeaders()[name] ?? "")) copy.setHeader(name, value);
+    }
+    copy.setHeader("Result", game.isGameOver() ? finalScore(game).over : "*");
+    return copy.pgn();
+}
+
 // Loads a pasted FEN or PGN. Throws if it is neither.
 export function parseGame(text){
     text = text.trim();
     const game = new Chess();
     if(/^[1-8pnbrqk]+(\/[1-8pnbrqk]+){7}\s/i.test(text)){
         game.load(text);
+        // chess.js keeps castling rights without a rook and would then castle with nothing.
+        const fields = game.fen().split(" ");
+        const real = [...fields[2]].filter(right => {
+            const color = right < "a" ? "w" : "b";
+            const rank = color === "w" ? 1 : 8;
+            const stands = (type, file) => game.get(file + rank)?.type === type && game.get(file + rank).color === color;
+            return stands("k", "e") && stands("r", right.toLowerCase() === "k" ? "h" : "a");
+        });
+        game.load(fields.with(2, real.join("") || "-").join(" "));
     }else{
         game.loadPgn(text);
         if(!game.history().length && !game.getHeaders().FEN) throw new Error("empty");
@@ -76,5 +128,11 @@ export function parseGame(text){
     const start = new Chess(game.history({ verbose: true })[0]?.before ?? game.fen());
     const waiting = start.turn() === "w" ? "b" : "w";
     if(start.isAttacked(start.findPiece({ type: "k", color: waiting })[0], start.turn())) throw new Error("illegal");
+    // Stockfish refuses sides that need more than 8 pawns, counting promoted pieces.
+    for(const color of ["w", "b"]){
+        const count = type => start.findPiece({ type, color }).length;
+        const extra = (type, normal) => Math.max(0, count(type) - normal);
+        if(count("p") + extra("n", 2) + extra("b", 2) + extra("r", 2) + extra("q", 1) > 8) throw new Error("too many pieces");
+    }
     return game;
 }
