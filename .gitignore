@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env*
+# Private notes; README.md stays public for the credits.
+*.md
+!README.md
+graphify-out/

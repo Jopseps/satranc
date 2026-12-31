@@ -1,0 +1,9 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "satranc-jopseps-com",
+	"compatibility_date": "2026-12-16",
+	"workers_dev": false,
+	"preview_urls": false,
+	"routes": [{ "pattern": "satranc.jopseps.com", "custom_domain": true }],
+	"assets": { "directory": "./public" }
+}
