@@ -29,8 +29,9 @@
     <main>
         <div id="bot">Stockfish <small id="bot-level"></small> <small id="bot-taken"></small> <small id="bot-lead"></small></div>
         <div id="play">
-            <div id="bar" aria-hidden="true" hidden><div id="fill"></div></div>
+            <div id="bar" hidden><div id="fill"></div><output id="score" aria-live="off"></output></div>
             <div id="board" role="group" aria-label="Satranç tahtası"></div>
+            <svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg>
         </div>
         <div id="you">Sen <small id="you-taken"></small> <small id="you-lead"></small> <span id="status" role="status"></span> <button id="jump" hidden></button></div>
 
@@ -40,7 +41,7 @@
         <div id="tools">
             <button id="undo"><svg aria-hidden="true"><use href="#undo-icon"/></svg>Geri al</button>
             <button id="hint"><svg aria-hidden="true"><use href="#hint-icon"/></svg>İpucu</button>
-            <button id="show-eval" title="Değerlendirme" aria-pressed="false"><svg aria-hidden="true"><use href="#eval-icon"/></svg><output id="score" aria-live="off">Analiz</output></button>
+            <button id="show-eval" title="Değerlendirme" aria-pressed="false"><svg aria-hidden="true"><use href="#eval-icon"/></svg>Analiz</button>
         </div>
         <div id="nav">
             <button id="first" title="İlk hamle" aria-label="İlk hamle"><svg><use href="#jump-end"/></svg></button>

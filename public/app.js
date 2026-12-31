@@ -1,7 +1,7 @@
 import { Chess } from "./vendor/chess.js";
 import { createEngine } from "./engine.js";
 import { playSound } from "./sound.js";
-import { LEVELS, exportPgn, finalScore, material, moveLabel, parseGame, scoreText, undoCount, winPercent } from "./logic.js";
+import { LEVELS, arrowPoints, exportPgn, finalScore, material, moveLabel, parseGame, scoreText, towards, undoCount, winPercent } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const PIECES = { p: "piyon", n: "at", b: "fil", r: "kale", q: "vezir", k: "şah" };
@@ -32,6 +32,8 @@ let view = null; // ply being looked at, null = the live position
 let selected = null;
 let hint = 0; // 1 shows the piece to move, 2 also its target
 let drag = null; // { square, img, x, y, moved }
+let drawings = new Set(); // drawn with the right button: "e2e4" is an arrow, "e4e4" a marked square
+let drawing = null; // { from, to } while the right button is down
 let analysing = null; // FEN the analyst is working on
 const failedEngines = new Set();
 let live = {}; // { fen, score } of the analysis that is still running
@@ -44,7 +46,8 @@ const [bot, analyst] = ["bot", "analyst"].map(name => createEngine(new Worker("/
     else failedEngines.delete(name);
     renderPanel();
 }));
-const BOT_DELAY = 500; // weak levels answer in 3 ms, on top of the user's own move
+const BOT_DELAY = 500; // weak levels answer in 3 ms, on top of the user's own move and its label
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 // --- state ---
 
@@ -105,6 +108,7 @@ function restore(){
 function changed(){
     view = selected = null;
     hint = 0;
+    drawings.clear();
     $("message").textContent = "";
     refresh();
     save();
@@ -117,7 +121,11 @@ async function botMove(){
     bot.clear();
     if(game.turn() === color || game.isGameOver()) return;
     const fen = game.fen();
-    const [result] = await Promise.all([bot.play(game, LEVELS[level]), new Promise(resolve => setTimeout(resolve, BOT_DELAY))]);
+    const thinking = bot.play(game, LEVELS[level]);
+    // With Analiz on, the user's move gets its label before the bot answers.
+    while(showEval && moves.length && game.fen() === fen && labelAt(moves.length - 1) === undefined && !failedEngines.has("analyst")) await wait(30);
+    await wait(BOT_DELAY);
+    const result = await thinking;
     // Taken back or replaced while the bot was thinking.
     if(!result || game.fen() !== fen || game.turn() === color) return;
     const legal = game.moves();
@@ -207,6 +215,7 @@ function look(ply){
     view = ply >= moves.length ? null : Math.max(0, ply);
     selected = null;
     hint = 0;
+    drawings.clear();
     render();
     evaluateAll();
     if(shownPly() === old + 1) slide(moves[old]);
@@ -282,6 +291,32 @@ function endDrag(){
 $("board").addEventListener("click", event => {
     const square = event.target.closest("button")?.dataset.square;
     if(square) tap(square);
+});
+$("board").addEventListener("contextmenu", event => event.preventDefault());
+$("board").addEventListener("pointerdown", event => {
+    const square = event.target.closest("button")?.dataset.square;
+    if(event.button === 2 && square && !drag) drawing = { from: square, to: square };
+    if(event.button === 0 && drawings.size){
+        drawings.clear();
+        renderBoard();
+    }
+});
+document.addEventListener("pointermove", event => {
+    if(!drawing) return;
+    drawing.to = squareAt(event)?.dataset.square;
+    renderArrows();
+});
+document.addEventListener("pointerup", event => {
+    if(!drawing) return;
+    const to = squareAt(event)?.dataset.square; // none when let go outside the board
+    const drawn = drawing.from + to;
+    drawing = null;
+    if(to && !drawings.delete(drawn)) drawings.add(drawn); // drawing it again removes it
+    renderBoard();
+});
+document.addEventListener("pointercancel", () => {
+    drawing = null;
+    renderArrows();
 });
 $("board").addEventListener("pointerdown", event => {
     const button = event.target.closest("button");
@@ -411,10 +446,28 @@ function renderBoard(){
             selected: square === selected,
             target: targets.includes(square),
             full: !!piece,
-            hint: hinted.includes(square),
+            hint: square === hinted[0], // the arrow shows the target
+            marked: drawings.has(square + square),
         };
         for(const [name, on] of Object.entries(classes)) button.classList.toggle(name, on);
     });
+    renderArrows();
+}
+
+function renderArrows(){
+    const hinted = hintSquares();
+    const arrows = [...drawings].map(drawn => [drawn.slice(0, 2), drawn.slice(2)]);
+    if(drawing?.to) arrows.push([drawing.from, drawing.to]);
+    $("arrows").innerHTML = (hinted[1] ? arrow(...hinted, "hint") : "") + arrows.filter(([from, to]) => from !== to).map(([from, to]) => arrow(from, to)).join("");
+}
+
+function arrow(from, to, name = ""){
+    const points = arrowPoints(from, to, color);
+    const tip = points.pop();
+    const neck = towards(tip, points.at(-1), .36);
+    const [x, y] = [(tip[0] - neck[0]) * .72, (tip[1] - neck[1]) * .72]; // half the width of the head
+    const head = [tip, [neck[0] - y, neck[1] + x], [neck[0] + y, neck[1] - x]];
+    return `<g class="${name}"><polyline points="${[...points, neck]}" fill="none" stroke-width=".22"/><polygon points="${head}" stroke="none"/></g>`;
 }
 
 function ending(){
@@ -491,11 +544,14 @@ function renderPanel(){
 // Without a score yet, the previous one stays, dimmed.
 function renderScore(score){
     const output = $("score");
-    if(score) $("fill").style.height = winPercent(score) + "%";
-    if(!showEval) output.textContent = "Analiz";
-    else if(score) output.textContent = scoreText(score);
-    else if(output.textContent === "Analiz") output.textContent = "…";
-    output.classList.toggle("stale", showEval && !score);
+    output.classList.toggle("stale", !score);
+    if(!score) return;
+    const white = winPercent(score);
+    $("fill").style.height = white + "%";
+    // At the end of whoever is ahead, so the sign isn't needed.
+    output.title = scoreText(score);
+    output.textContent = score.over === "1/2-1/2" ? "½" : output.title.replace(/^[+-]/, "");
+    output.classList.toggle("black", white < 50);
 }
 
 function renderMoves(){

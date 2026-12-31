@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { Chess } from "./public/vendor/chess.js";
 import { createEngine } from "./public/engine.js";
-import { LEVELS, exportPgn, finalScore, material, moveLabel, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
+import { LEVELS, arrowPoints, exportPgn, finalScore, material, moveLabel, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
 
 test("scores are read from White's view", () => {
     assert.deepEqual(parseScore("info depth 3 score cp 34 nodes 9 pv e2e4", "w"), { cp: 34 });
@@ -126,4 +126,11 @@ test("real engine: analysis, queueing and every level", async () => {
     }finally{
         stockfish.terminate();
     }
+});
+
+test("arrows", () => {
+    assert.deepEqual(arrowPoints("e2", "e4", "w"), [[4.5, 6.14], [4.5, 4.5]]);
+    assert.deepEqual(arrowPoints("e2", "e4", "b"), [[3.5, 1.8599999999999999], [3.5, 3.5]]);
+    assert.deepEqual(arrowPoints("g1", "f3", "w").slice(1), [[6.5, 5.5], [5.5, 5.5]]); // knight: long leg first
+    assert.deepEqual(arrowPoints("b1", "d2", "w").slice(1), [[3.5, 7.5], [3.5, 6.5]]);
 });

@@ -37,6 +37,28 @@ export function winPercent(score){
     return 100 / (1 + Math.exp(-0.00368208 * cp));
 }
 
+// Corner points of an arrow between two squares, on a board of 8 x 8 units seen from White or Black.
+// A knight's arrow bends, long leg first. It starts at the edge of the piece, not on it.
+export function arrowPoints(from, to, color){
+    const center = square => {
+        const x = "abcdefgh".indexOf(square[0]) + .5;
+        const y = 8.5 - square[1];
+        return color === "w" ? [x, y] : [8 - x, 8 - y];
+    };
+    const [start, end] = [center(from), center(to)];
+    const [dx, dy] = [Math.abs(end[0] - start[0]), Math.abs(end[1] - start[1])];
+    const points = [start, end];
+    if(dx * dy === 2) points.splice(1, 0, dx > dy ? [end[0], start[1]] : [start[0], end[1]]);
+    points[0] = towards(points[0], points[1], .36);
+    return points;
+}
+
+// The point at a distance from a, on the way to b.
+export function towards(a, b, distance){
+    const part = distance / Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part];
+}
+
 export function scoreText(score){
     if(score.over) return score.over;
     if(score.mate !== undefined) return (score.mate < 0 ? "-M" : "M") + Math.abs(score.mate);
