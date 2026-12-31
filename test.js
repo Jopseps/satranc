@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { Chess } from "./public/vendor/chess.js";
 import { createEngine } from "./public/engine.js";
-import { LEVELS, arrowPoints, exportPgn, finalScore, material, moveLabel, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
+import { readFileSync } from "node:fs";
+import { LEVELS, arrowPoints, bookLength, exportPgn, finalScore, material, moveLabel, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
 
 test("scores are read from White's view", () => {
     assert.deepEqual(parseScore("info depth 3 score cp 34 nodes 9 pv e2e4", "w"), { cp: 34 });
@@ -133,4 +134,19 @@ test("arrows", () => {
     assert.deepEqual(arrowPoints("e2", "e4", "b"), [[3.5, 1.8599999999999999], [3.5, 3.5]]);
     assert.deepEqual(arrowPoints("g1", "f3", "w").slice(1), [[6.5, 5.5], [5.5, 5.5]]); // knight: long leg first
     assert.deepEqual(arrowPoints("b1", "d2", "w").slice(1), [[3.5, 7.5], [3.5, 6.5]]);
+});
+
+test("opening book", () => {
+    const { buffer } = new Uint8Array(readFileSync("public/book.bin"));
+    const book = new Set(new Uint32Array(buffer));
+    const known = pgn => {
+        const game = new Chess();
+        game.loadPgn(pgn);
+        const moves = game.history({ verbose: true });
+        return bookLength([moves[0].before, ...moves.map(move => move.after)], book);
+    };
+    assert.equal(known("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"), 6);
+    assert.equal(known("1. Nf3 Nc6 2. e4 e5 3. Bb5 a6"), 6); // another move order
+    assert.equal(known("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bf1 h5 5. a3"), 6);
+    assert.equal(bookLength(["7k/R7/1R6/8/8/8/8/K7 w - - 0 1"], book), 0);
 });

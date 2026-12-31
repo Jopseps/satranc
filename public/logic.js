@@ -37,6 +37,19 @@ export function winPercent(score){
     return 100 / (1 + Math.exp(-0.00368208 * cp));
 }
 
+// FNV-1a of the board, the side to move and the castling rights: the same position by another move order counts too.
+export function positionHash(fen){
+    let hash = 0x811c9dc5;
+    for(const char of fen.split(" ").slice(0, 3).join(" ")) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
+    return hash >>> 0;
+}
+
+// How many moves from the start are known opening moves. fens[0] is the position before the first one.
+export function bookLength(fens, book){
+    const left = fens.findIndex(fen => !book.has(positionHash(fen)));
+    return Math.max(0, (left < 0 ? fens.length : left) - 1);
+}
+
 // Corner points of an arrow between two squares, on a board of 8 x 8 units seen from White or Black.
 // A knight's arrow bends, long leg first. It starts at the edge of the piece, not on it.
 export function arrowPoints(from, to, color){
