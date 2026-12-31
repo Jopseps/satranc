@@ -14,6 +14,7 @@ npm test
 
 - [Stockfish](https://stockfishchess.org) 19 by the Stockfish developers, WebAssembly build [stockfish.js](https://github.com/nmrugg/stockfish.js) by Nathan Rugg and Chess.com. GPL-3.0.
 - Chess pieces ("cburnett") by Colin M.L. Burnett, GPLv2+, taken from [Lichess](https://github.com/lichess-org/lila).
+- Board letters and numbers: [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), Copyright 2020 The JetBrains Mono Project Authors, [SIL Open Font License 1.1](https://openfontlicense.org). Cut down to the 16 characters used.
 - [chess.js](https://github.com/jhlywa/chess.js), BSD-2-Clause:
 
   > Copyright (c) 2025, Jeff Hlywa (jhlywa@gmail.com)
