@@ -5,7 +5,7 @@ import { Chess } from "./public/vendor/chess.js";
 import { createEngine } from "./public/engine.js";
 import { readFileSync } from "node:fs";
 import { act, canMate, checkTime, clockOf, newRoom, readOptions, seatOf, stateFor } from "./server/rules.js";
-import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, isSacrifice, material, moveLabel, nextKeyPly, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
+import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, isSacrifice, material, moveLabel, nextKeyPly, parseGame, parseScore, premoveTargets, scoreText, undoCount, winPercent } from "./public/logic.js";
 
 test("scores are read from White's view", () => {
     assert.deepEqual(parseScore("info depth 3 score cp 34 nodes 9 pv e2e4", "w"), { cp: 34 });
@@ -169,6 +169,16 @@ test("İleri stops only at the moves worth a look", () => {
     for(let ply = 1; ply < labels.length;) stops.push(ply = nextKeyPly(labels, ply, 2));
     assert.deepEqual(stops, [2, 4, 5, 7, 8]);
     assert.equal(nextKeyPly(["En iyi", undefined, ""], 1, 0), 2); // still being analysed
+});
+
+test("premove squares", () => {
+    const targets = (type, from, color = "w") => premoveTargets({ type, color }, from).sort().join(" ");
+    assert.equal(targets("p", "e2"), "d3 e3 e4 f3");
+    assert.equal(targets("p", "a7", "b"), "a5 a6 b6");
+    assert.equal(targets("n", "a1"), "b3 c2");
+    assert.equal(targets("k", "e1"), "c1 d1 d2 e2 f1 f2 g1");
+    assert.equal(targets("k", "e4").split(" ").length, 8);
+    assert.equal(premoveTargets({ type: "q", color: "w" }, "d4").length, 27);
 });
 
 test("arrows", () => {

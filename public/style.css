@@ -51,6 +51,7 @@ main{
 #board button{ position: relative; border: 0; padding: 0; min-width: 0; min-height: 0; --square: var(--light-square); --other: var(--dark-square); background: var(--square); }
 #board button.dark{ --square: var(--dark-square); --other: var(--light-square); }
 #board button.last, #board button.selected{ background-color: color-mix(in srgb, #ff3, var(--square)); }
+#board button.premove{ background-color: color-mix(in srgb, #d9412f 65%, var(--square)); }
 #board button.check{ background-color: #e8584f; }
 #board button.over{ box-shadow: inset 0 0 0 .7cqw #fffc; }
 #board button.hint{ background-color: color-mix(in srgb, #52b0dc 80%, var(--square)); }

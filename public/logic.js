@@ -210,6 +210,24 @@ export function clockText(ms){
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+// Squares a piece can be premoved to: where it moves on an empty board, since anything may change before.
+export function premoveTargets({ type, color }, from){
+    const files = "abcdefgh";
+    const [x, y] = [files.indexOf(from[0]), Number(from[1])];
+    const [forward, home] = color === "w" ? [1, 1] : [-1, 8];
+    const reaches = {
+        p: (dx, dy) => dy === forward && Math.abs(dx) <= 1 || !dx && dy === 2 * forward && y === home + forward,
+        n: (dx, dy) => Math.abs(dx * dy) === 2,
+        b: (dx, dy) => Math.abs(dx) === Math.abs(dy),
+        r: (dx, dy) => !dx || !dy,
+        q: (dx, dy) => !dx || !dy || Math.abs(dx) === Math.abs(dy),
+        k: (dx, dy) => Math.max(Math.abs(dx), Math.abs(dy)) === 1 || !dy && Math.abs(dx) === 2 && x === 4 && y === home, // castling
+    }[type];
+    return [...files].flatMap((file, i) => [1, 2, 3, 4, 5, 6, 7, 8]
+        .filter(rank => (i !== x || rank !== y) && reaches(i - x, rank - y))
+        .map(rank => file + rank));
+}
+
 // Plies to undo so that it is color's turn again; 0 = nothing to take back.
 export function undoCount(plies, turn, color){
     const count = turn === color ? 2 : 1;
