@@ -13,7 +13,7 @@ export function readOptions({ minutes, increment, color } = {}){
 
 // minutes 0 = no clock. seats hold the secret of each player's browser.
 export function newRoom({ minutes, increment, color }, token){
-    const room = { minutes, increment, game: 1, seats: { w: null, b: null } };
+    const room = { minutes, increment, game: 1, seats: { w: null, b: null }, away: { w: 0, b: 0 } };
     room.seats[color === "random" ? (Math.random() < .5 ? "w" : "b") : color] = token;
     return reset(room);
 }
@@ -70,39 +70,56 @@ export function canMate(board, color){
 export function checkTime(room, now){
     const color = turnOf(room);
     if(!isRunning(room) || clockOf(room, color, now) > 0) return false;
-    room.clocks[color] = 0;
-    finish(room, canMate(boardOf(room), other(color)) ? other(color) : null, "time");
+    finish(room, canMate(boardOf(room), other(color)) ? other(color) : null, "time", now);
     return true;
 }
 
-function finish(room, winner, reason){
+function finish(room, winner, reason, now){
+    const color = turnOf(room);
+    room.clocks[color] = clockOf(room, color, now); // stops where it is
     room.result = { winner, reason };
     room.draw = null;
 }
+
+const AWAY = 60000; // how long a player may be gone before the other can claim the win
+const MAX_GAMES = 100; // in one room, so nobody can write to the storage forever
 
 // Carries out a player's message if it is allowed. True if the game changed.
 export function act(room, color, message, now){
     if(checkTime(room, now)) return true;
     if(message.type === "rematch"){
-        if(!room.result || room.rematch === color) return false;
+        if(!room.result || room.rematch === color || room.game >= MAX_GAMES) return false;
         if(!room.rematch){
             room.rematch = color;
             return true;
         }
         room.seats = { w: room.seats.b, b: room.seats.w };
+        room.away = { w: room.away.b, b: room.away.w };
         room.game++;
         reset(room);
         return true;
     }
     if(room.result || openSeat(room)) return false;
     if(message.type === "move") return move(room, color, message, now);
+    // Not the same as resigning: a move may have arrived while the player pressed the button.
+    if(message.type === "abort"){
+        if(room.moves.length >= 2) return false;
+        finish(room, null, "aborted", now);
+        return true;
+    }
     if(message.type === "resign"){
-        if(room.moves.length < 2) finish(room, null, "aborted");
-        else finish(room, other(color), "resign");
+        finish(room, other(color), "resign", now);
+        return true;
+    }
+    if(message.type === "claim"){
+        const since = room.away[other(color)];
+        // Without a clock, coming back tomorrow is normal.
+        if(!isRunning(room) || !since || now - since < AWAY) return false;
+        finish(room, color, "left", now);
         return true;
     }
     if(message.type === "draw"){
-        if(room.draw === other(color)) finish(room, null, "agreed");
+        if(room.draw === other(color)) finish(room, null, "agreed", now);
         else if(room.draw || room.drawAt[color] === room.moves.length) return false;
         else{
             room.draw = color;
@@ -133,7 +150,7 @@ function move(room, color, { ply, from, to, promotion }, now){
     room.turnAt = now;
     if(room.draw === other(color)) room.draw = null; // playing on declines the offer
     const result = boardResult(board);
-    if(result) finish(room, result.winner, result.reason);
+    if(result) finish(room, result.winner, result.reason, now);
     return true;
 }
 
@@ -144,6 +161,8 @@ export function stateFor(room, color, now){
         type: "state", color, minutes, increment, game, moves, result, draw, rematch,
         started: !openSeat(room),
         running: isRunning(room),
+        // Milliseconds until the win can be claimed because the other player is gone, or null.
+        claimIn: isRunning(room) && room.away[other(color)] ? Math.max(0, room.away[other(color)] + AWAY - now) : null,
         clocks: { w: clockOf(room, "w", now), b: clockOf(room, "b", now) },
     };
 }

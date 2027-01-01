@@ -12,15 +12,20 @@ export default {
         const id = /^\/api\/games\/([a-z0-9]{10})$/.exec(pathname)?.[1];
         if(!id) return new Response("Not found", { status: 404 });
         if(request.headers.get("Upgrade") !== "websocket") return new Response("Expected a websocket", { status: 426 });
+        const { success } = await env.LIMIT_JOIN.limit({ key: addressOf(request) });
+        if(!success) return new Response("Too many connections", { status: 429 });
         return env.ROOMS.getByName(id).fetch(request);
     },
 };
 
+const addressOf = request => request.headers.get("CF-Connecting-IP") ?? "local";
+
 async function create(request, env){
-    const { success } = await env.LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "local" });
+    const { success } = await env.LIMIT.limit({ key: addressOf(request) });
     if(!success) return new Response("Too many games", { status: 429 });
     let body = null;
-    if(Number(request.headers.get("Content-Length")) <= 300) body = await request.json().catch(() => null);
+    const length = request.headers.get("Content-Length"); // missing when a body of any size is streamed
+    if(length && Number(length) <= 300) body = await request.json().catch(() => null);
     const options = readOptions(body ?? undefined);
     if(!options || !isToken(body.token)) return new Response("Bad request", { status: 400 });
     // 10 characters out of 32 can't be guessed.
@@ -44,7 +49,9 @@ export class Room extends DurableObject{
     }
 
     fetch(){
-        if(this.ctx.getWebSockets().length >= 20) return new Response("Too many connections", { status: 429 });
+        // Connections that didn't join must never keep a player out.
+        const strangers = this.ctx.getWebSockets().filter(socket => !socket.deserializeAttachment()?.secret);
+        for(const socket of strangers.slice(9)) socket.close(1013, "Too many connections");
         const [client, server] = Object.values(new WebSocketPair());
         this.ctx.acceptWebSocket(server);
         return new Response(null, { status: 101, webSocket: client });
@@ -52,6 +59,7 @@ export class Room extends DurableObject{
 
     // Sockets outlive this object's memory, so who they belong to is attached to them: { color } or, before joining, { token }.
     async webSocketMessage(socket, text){
+        if(this.isFlood(socket)) return socket.close(1008, "Too many messages");
         let message;
         try{
             message = JSON.parse(text.length < 300 ? text : "");
@@ -63,6 +71,7 @@ export class Room extends DurableObject{
         if(message?.type === "join" && isToken(message.token)) return this.join(socket, message.token);
         if(message?.type === "accept" && attached?.token) return this.accept(socket, attached.token);
         if(!attached?.color || !message) return;
+        if(message.type === "cancel" && openSeat(this.room)) return this.remove();
         // Colors swap in a rematch, so the seat is looked up by the secret.
         if(act(this.room, seatOf(this.room, attached.secret), message, Date.now())){
             await this.save();
@@ -70,10 +79,28 @@ export class Room extends DurableObject{
         }else this.broadcast(socket, { refused: true }); // the browser may be showing a move that didn't happen
     }
 
-    join(socket, token){
+    // More than 60 messages in 10 seconds. Only in memory: after a sleep there was no flood.
+    isFlood(socket){
+        const now = Date.now();
+        this.counts ??= new WeakMap();
+        let count = this.counts.get(socket);
+        if(!count || now - count.since > 10000) this.counts.set(socket, count = { since: now, messages: 0 });
+        return ++count.messages > 60;
+    }
+
+    socketsOf(token){
+        return this.ctx.getWebSockets().filter(socket => socket.readyState === WebSocket.OPEN && socket.deserializeAttachment()?.secret === token);
+    }
+
+    async join(socket, token){
         const color = seatOf(this.room, token);
         if(color){
+            for(const old of this.socketsOf(token).filter(other => other !== socket).slice(4)) old.close(1013, "Too many tabs");
             socket.serializeAttachment({ color, secret: token });
+            if(this.room.away[color]){
+                this.room.away[color] = 0;
+                await this.ctx.storage.put("room", this.room);
+            }
             return this.broadcast(socket, { joined: true }); // so it knows that a move it hasn't seen confirmed was lost
         }
         const open = openSeat(this.room);
@@ -89,15 +116,20 @@ export class Room extends DurableObject{
             this.room.seats[open] = token;
             await this.save();
         }
-        this.join(socket, token);
+        return this.join(socket, token);
     }
 
-    webSocketClose(socket){
+    async webSocketClose(socket){
+        const secret = socket.deserializeAttachment()?.secret;
+        const color = this.room && secret && seatOf(this.room, secret);
+        if(!color || this.socketsOf(secret).some(other => other !== socket)) return; // a stranger, or another tab is still open
+        this.room.away[color] = Date.now();
+        await this.ctx.storage.put("room", this.room);
         this.broadcast(null, {}, socket);
     }
 
     webSocketError(socket){
-        this.broadcast(null, {}, socket);
+        return this.webSocketClose(socket);
     }
 
     async alarm(){
@@ -107,8 +139,13 @@ export class Room extends DurableObject{
             return this.broadcast();
         }
         if(Date.now() - this.room.savedAt < KEEP) return this.schedule();
-        for(const socket of this.ctx.getWebSockets()) socket.close(1000, "Expired");
+        await this.remove();
+    }
+
+    async remove(){
         this.room = undefined;
+        for(const socket of this.ctx.getWebSockets()) this.send(socket, { type: "missing" });
+        await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
     }
 

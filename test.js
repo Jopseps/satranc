@@ -228,7 +228,7 @@ test("online: mate, resigning, draws, rematch", () => {
     assert.deepEqual([room.game, room.moves.length, room.result, seatOf(room, "W")], [2, 0, null, "b"]);
 
     ({ room, play } = startRoom());
-    act(room, "b", { type: "resign" }, 0);
+    act(room, "b", { type: "abort" }, 0);
     assert.deepEqual(room.result, { winner: null, reason: "aborted" }); // nothing played yet
 
     ({ room, play } = startRoom());
@@ -245,6 +245,32 @@ test("online: mate, resigning, draws, rematch", () => {
     act(room, "b", { type: "draw" }, 0);
     act(room, "w", { type: "draw" }, 0);
     assert.deepEqual(room.result, { winner: null, reason: "agreed" });
+});
+
+test("online: aborting, leaving, and a stopped clock", () => {
+    let { room, play } = startRoom();
+    play("e2e4", 0);
+    play("e7e5", 0);
+    assert.equal(act(room, "w", { type: "abort" }, 0), false); // too late, and not a loss either
+    assert.equal(act(room, "w", { type: "claim" }, 1000), false); // the other one is there
+    room.away.b = 1000;
+    assert.equal(stateFor(room, "w", 21000).claimIn, 40000);
+    assert.equal(act(room, "w", { type: "claim" }, 50000), false);
+    play("g1f3", 50000);
+    assert.equal(act(room, "b", { type: "claim" }, 70000), false);
+    assert.equal(act(room, "w", { type: "claim" }, 70000), true);
+    assert.deepEqual(room.result, { winner: "w", reason: "left" });
+    assert.equal(clockOf(room, "b", 99000), 40000); // 20 seconds used, stopped at the end
+
+    ({ room, play } = startRoom(0, 0));
+    for(const move of ["e2e4", "e7e5"]) play(move);
+    room.away.b = 1;
+    assert.equal(act(room, "w", { type: "claim" }, 1e9), false); // no clock: take your time
+});
+
+test("pasted PGNs with comments", () => {
+    assert.equal(parseGame("1. e4 { a } { [%eval 2.1] } e5 2. Nf3 *").history().length, 3);
+    assert.doesNotMatch(parseGame("1. e4 { good } e5 *").pgn(), /good/);
 });
 
 test("online: options from a stranger's browser", () => {
