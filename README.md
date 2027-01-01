@@ -1,6 +1,6 @@
 # satranc.jopseps.com
 
-A minimal chess page (Turkish UI): play Stockfish in your browser, with evaluation, move labels, hints, unlimited take-backs and PGN/FEN copy-paste. Static files only, no server code.
+A minimal chess page (Turkish UI): play Stockfish in your browser, with evaluation, move labels, hints, unlimited take-backs and PGN/FEN copy-paste. Or play a friend over a link, with clocks. The page is static files; online games run in one Cloudflare Durable Object each (`server/`).
 
 ## Run
 

@@ -26,7 +26,7 @@ button:disabled{ opacity: .4; cursor: default; }
 
 main{
     display: grid;
-    grid-template: "bot moves" 36px "play moves" 1fr "play tools" auto "play nav" auto "play new" auto "you ." 36px "foot foot" auto / var(--size) 300px;
+    grid-template: "bot moves" 36px "play moves" 1fr "play review" auto "play tools" auto "play nav" auto "play new" auto "you ." 36px "foot foot" auto / var(--size) 300px;
     justify-content: center;
     column-gap: 20px;
     padding: 8px 20px;
@@ -55,7 +55,7 @@ main{
 #board button.hint{ background-color: color-mix(in srgb, #52b0dc 80%, var(--square)); }
 #board button.marked{ background-color: color-mix(in srgb, #eb6150 80%, var(--square)); }
 /* Over the pieces, under the badges and a dragged piece. */
-#arrows{ position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+#arrows{ position: absolute; inset: auto 0 0; width: 100%; aspect-ratio: 1; z-index: 2; pointer-events: none; }
 #arrows g{ fill: #ffaa00; stroke: #ffaa00; opacity: .8; }
 #arrows .hint{ fill: #9fcf3f; stroke: #9fcf3f; opacity: .7; }
 #board:not(.no-targets) button.target{ background-image: radial-gradient(closest-side, var(--mark) 33%, transparent 34%); }
@@ -85,7 +85,7 @@ main{
 #score{ position: absolute; inset: auto 0 4px; text-align: center; font-size: 11px; font-weight: 700; color: #222; }
 #score.black{ color: #fff; }
 #bar.flipped #score:not(.black), #bar:not(.flipped) #score.black{ inset: 4px 0 auto; }
-#fill{ background: #fff; height: 50%; transition: height .3s; }
+#fill{ background: #fff; height: var(--white, 50%); transition: height .3s, width .3s; }
 
 /* contain: a long game scrolls here instead of stretching the page. */
 #moves{ grid-area: moves; contain: size; overflow-y: auto; list-style: none; padding: 0; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; }
@@ -97,7 +97,8 @@ main{
 #moves .badge{ margin-left: 7px; }
 
 #tools, #nav{ display: grid; background: var(--surface); border: 1px solid var(--border); }
-#tools{ grid-area: tools; grid-template-columns: repeat(3, 1fr); }
+#tools{ grid-area: tools; grid-auto-flow: column; grid-auto-columns: 1fr; }
+#tools button.offered{ background: #2f7d4f; color: #fff; }
 #nav{ grid-area: nav; grid-template-columns: repeat(5, 1fr); border-top: 0; }
 #tools button, #nav button{ border: 0; background: none; padding: 7px 0; font-size: 12px; }
 #tools button:hover:enabled, #nav button:hover:enabled{ background: var(--hover); }
@@ -109,6 +110,31 @@ main{
 .strong{ background: var(--strong); color: var(--strong-text); border: 0; border-radius: 4px; padding: 11px; font-weight: 700; }
 .strong:hover{ opacity: .85; }
 #new{ grid-area: new; margin-top: 8px; }
+#menu span, #new svg{ display: none; } /* phones only */
+
+.clock{ flex: none; min-width: 76px; padding: 3px 8px; border-radius: 4px; background: var(--surface); color: var(--muted); font-size: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.clock.active{ background: var(--strong); color: var(--strong-text); }
+.clock.low.active{ background: #c93a32; color: #fff; }
+#bot-clock{ margin-left: auto; }
+
+#review{ grid-area: review; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-bottom: 0; }
+#comment{ min-height: 2.8em; line-height: 1.4; } /* two lines, so the page doesn't jump */
+#graph-box{ position: relative; height: 64px; margin-top: 6px; background: #333; }
+#graph-box:has(:focus-visible){ outline: 3px solid #3584e4; }
+#graph{ display: block; width: 100%; height: 100%; overflow: visible; }
+#graph polygon{ fill: #ddd; }
+#graph path{ fill: none; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#graph .middle{ stroke: #888; }
+#graph .now{ stroke: #3584e4; stroke-width: 2; }
+#graph [class^=dot]{ stroke-width: 8; stroke-linecap: round; }
+#graph .dot-inaccuracy{ stroke: #bd8800; }
+#graph .dot-mistake{ stroke: #d5651a; }
+#graph .dot-blunder{ stroke: #d6302a; }
+/* A real slider on top of the graph: click, drag and keyboard for free. A thin thumb keeps it exact. */
+#graph-ply{ position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; touch-action: pan-y; }
+#graph-ply::-webkit-slider-thumb{ width: 1px; }
+#graph-ply::-moz-range-thumb{ width: 1px; border: 0; }
+#next-mistake{ width: 100%; margin-top: 8px; padding: 7px; }
 
 footer{ grid-area: foot; display: flex; flex-wrap: wrap; gap: 4px 16px; padding-top: 10px; font-size: 12px; color: var(--muted); }
 footer a{ color: inherit; }
@@ -116,6 +142,11 @@ footer a{ color: inherit; }
 dialog{ margin: auto; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 20px; }
 dialog::backdrop{ background: #0008; }
 #setup{ width: min(400px, 94vw); }
+#waiting[open], #invited[open], #confirm[open]{ width: min(360px, 94vw); display: grid; gap: 14px; text-align: center; }
+#waiting .plain, #invited .plain{ padding: 9px; }
+#link{ width: 100%; padding: 10px; font: inherit; text-align: center; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
+#times label{ flex-basis: 22%; }
+legend small{ color: var(--muted); }
 #settings{ width: min(360px, 94vw); }
 #setup-form, #settings-form{ display: grid; gap: 12px; }
 .setting{ display: flex; align-items: center; justify-content: space-between; }
@@ -155,6 +186,8 @@ summary{ cursor: pointer; }
 #result-table tbody tr{ border-top: 1px solid var(--border); }
 #result-table tbody th{ text-align: left; }
 #result-table td{ font-weight: 700; }
+#result-table td button{ min-width: 36px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 4px; background: none; font-weight: 700; }
+#result-table td button:hover{ background: var(--hover); }
 #result-table .badge{ margin-right: 8px; }
 #result-again{ width: 100%; }
 #result .row{ grid-template-columns: 1fr 1fr; margin-top: 8px; }
@@ -164,17 +197,52 @@ summary{ cursor: pointer; }
 #promotion button{ background: #bbb; color: #222; border: 0; border-radius: 4px; margin: 2px; padding: 6px; }
 #promotion img{ display: block; width: min(60px, 14vw); }
 
+/* Phones: like the chess apps. The board fills the width, the moves are one line, the buttons are at the thumb. */
 @media (max-width: 760px){
-    :root{ --size: min(100vw - 24px, 100dvh - 90px); }
-    main{ grid-template: "bot" 36px "play" auto "you" 36px "tools" auto "nav" auto "moves" 130px "new" auto "foot" auto / var(--size); padding: 4px 12px 16px; }
-    #moves{ border: 1px solid var(--border); border-top: 0; }
-    #you, #bot{ gap: 6px; }
+    :root{ --size: min(100vw, 100dvh - 216px); }
+    main{
+        grid-template: "bot bot bot bot bot" 44px "play play play play play" auto "you you you you you" 44px "back moves moves moves forward" 44px "review review review review review" auto "foot foot foot foot foot" 1fr "menu new tools tools tools" auto / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+        min-height: 100dvh; column-gap: 0; padding: 0; overflow-x: clip;
+    }
+    main:has(#new[hidden]){ grid-template-areas: "bot bot bot bot bot" "play play play play play" "you you you you you" "back moves moves moves forward" "review review review review review" "foot foot foot foot foot" "menu tools tools tools tools"; }
+    #bot, #you{ gap: 6px; padding: 0 10px; }
     #you-taken, #bot-taken{ font-size: 14px; letter-spacing: -3.5px; padding-right: 4px; }
     #you.old #status{ display: none; } /* "Sona dön" says it, and there is no room for both */
     #you.old #jump{ margin-left: auto; }
-    /* No margin to spare on a phone: the board makes room for the bar. */
-    main:has(#bar:not([hidden])){ --size: min(100vw - 48px, 100dvh - 90px); padding-left: 36px; }
-    #bar{ left: -30px; width: 26px; }
-    #score{ font-size: 10px; }
-    textarea{ font-size: 16px; } /* smaller text makes iPhones zoom in */
+    #play{ width: var(--size); justify-self: center; }
+    /* At the screen's edge a badge has to stay inside the board. */
+    #board button:nth-child(8n) .badge{ transform: translate(0, -37%); }
+
+    /* On its side above the board: the board keeps the full width. */
+    #bar, #bar.flipped{ position: relative; inset: auto; width: 100%; height: 18px; flex-direction: row; border-width: 0; }
+    #fill{ width: var(--white, 50%); height: 100%; }
+    #score, #bar.flipped #score:not(.black){ inset: 2px auto auto 6px; }
+    #score.black, #bar:not(.flipped) #score.black{ inset: 2px 6px auto auto; }
+
+    #nav{ display: contents; }
+    #first, #last{ display: none; }
+    #back, #forward{ background: none; }
+    #back{ grid-area: back; }
+    #forward{ grid-area: forward; }
+    #moves{ display: flex; align-items: center; overflow: auto hidden; scrollbar-width: none; background: none; border: 0; }
+    #moves li{ display: flex; flex: none; }
+    #moves li > i{ display: none; }
+    #moves button{ white-space: nowrap; }
+    /* Graph and button side by side, so both are above the bottom bar on a small phone. */
+    #review{ border-width: 1px 0 0; padding: 6px 10px; display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; }
+    #review[hidden]{ display: none; }
+    #comment{ grid-column: 1 / -1; }
+    #graph-box{ height: 48px; margin: 0; }
+    #next-mistake{ width: 92px; margin: 0; padding: 4px; }
+
+    #tools, #menu, #new{ position: sticky; bottom: 0; z-index: 5; margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: var(--surface); }
+    #tools{ grid-area: tools; }
+    #nav #menu{ grid-area: menu; background: var(--surface); border-top: 1px solid var(--border); }
+    #nav #menu, #new, #tools button{ padding: 9px 0 calc(9px + env(safe-area-inset-bottom)); font-size: 12px; font-weight: 400; }
+    #new{ color: inherit; }
+    #new svg{ display: block; width: 22px; height: 22px; margin: 0 auto 2px; }
+    #menu svg{ margin-bottom: 2px; }
+    #menu span{ display: inline; }
+    footer{ padding: 10px; align-self: end; }
+    textarea, #link{ font-size: 16px; } /* smaller text makes iPhones zoom in */
 }

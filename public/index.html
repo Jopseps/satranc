@@ -2,7 +2,7 @@
 <html lang="tr" data-board="gray">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width">
+    <meta name="viewport" content="width=device-width, viewport-fit=cover">
     <!-- The page has its own dark theme; Dark Reader makes the black pieces unreadable. -->
     <meta name="darkreader-lock">
     <title>Satranç</title>
@@ -25,23 +25,40 @@
         <symbol id="undo-icon" viewBox="0 0 24 24"><path class="line" d="M9 6.5L4 11.5l5 5M4.5 11.5H14a5.5 5.5 0 0 1 5.5 5.5v1.5"/></symbol>
         <symbol id="hint-icon" viewBox="0 0 24 24"><path class="line" d="M9.5 18h5M10.5 21h3M9.2 15.2C7.4 14.1 6.2 12.4 6.2 10.2a5.8 5.8 0 0 1 11.6 0c0 2.2-1.2 3.9-3 5V18H9.2z"/></symbol>
         <symbol id="eval-icon" viewBox="0 0 24 24"><path class="line" d="M5 19.5v-6M12 19.5v-15M19 19.5v-10"/></symbol>
+        <symbol id="flag-icon" viewBox="0 0 24 24"><path class="line" d="M6 21V4M6 4.5h12l-2.5 4 2.5 4H6"/></symbol>
+        <symbol id="draw-icon" viewBox="0 0 24 24"><path class="line" d="M17.5 5L6.5 19M6 5.5l2-1.5v6.5M14 15.5c.3-2.6 5-2.4 4.7.3-.2 1.5-3 2.5-4.7 4.2h5"/></symbol>
+        <symbol id="close-icon" viewBox="0 0 24 24"><path class="line" d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+        <symbol id="again-icon" viewBox="0 0 24 24"><path class="line" d="M19 12a7 7 0 1 1-2.2-5.1L19 9M19 4.5V9h-4.5"/></symbol>
+        <symbol id="plus-icon" viewBox="0 0 24 24"><path class="line" d="M12 5v14M5 12h14"/></symbol>
         <symbol id="menu-icon" viewBox="0 0 24 24"><path class="line" d="M4 6.5h16M4 12h16M4 17.5h16"/></symbol>
     </svg>
     <main>
-        <div id="bot">Stockfish <small id="bot-level"></small> <small id="bot-taken"></small> <small id="bot-lead"></small></div>
+        <div id="bot"><span id="bot-name">Stockfish</span> <small id="bot-level"></small> <small id="bot-taken"></small> <small id="bot-lead"></small> <span id="bot-clock" class="clock" role="timer" hidden></span></div>
         <div id="play">
             <div id="bar" hidden><div id="fill"></div><output id="score" aria-live="off"></output></div>
             <div id="board" role="group" aria-label="Satranç tahtası"></div>
             <svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg>
         </div>
-        <div id="you">Sen <small id="you-taken"></small> <small id="you-lead"></small> <span id="status" role="status"></span> <button id="jump" hidden></button></div>
+        <div id="you">Sen <small id="you-taken"></small> <small id="you-lead"></small> <span id="status" role="status"></span> <button id="jump" hidden></button> <span id="you-clock" class="clock" role="timer" hidden></span></div>
 
         <p id="said" role="status"></p>
 
         <ol id="moves" aria-label="Hamleler"></ol>
+        <section id="review" aria-label="Analiz" hidden>
+            <p id="comment"></p>
+            <div id="graph-box">
+                <svg id="graph" preserveAspectRatio="none" aria-hidden="true"></svg>
+                <input id="graph-ply" type="range" min="0" aria-label="Oyun grafiği, hamle seç">
+            </div>
+            <button id="next-mistake" class="plain">Sonraki hatam</button>
+        </section>
         <div id="tools">
             <button id="undo"><svg aria-hidden="true"><use href="#undo-icon"/></svg>Geri al</button>
             <button id="hint"><svg aria-hidden="true"><use href="#hint-icon"/></svg>İpucu</button>
+            <button id="resign" hidden><svg aria-hidden="true"><use href="#flag-icon"/></svg><span></span></button>
+            <button id="draw" hidden><svg aria-hidden="true"><use href="#draw-icon"/></svg><span></span></button>
+            <button id="decline" hidden><svg aria-hidden="true"><use href="#close-icon"/></svg>Reddet</button>
+            <button id="rematch" hidden><svg aria-hidden="true"><use href="#again-icon"/></svg><span></span></button>
             <button id="show-eval" title="Değerlendirme" aria-pressed="false"><svg aria-hidden="true"><use href="#eval-icon"/></svg>Analiz</button>
         </div>
         <div id="nav">
@@ -49,9 +66,9 @@
             <button id="back" title="Önceki hamle" aria-label="Önceki hamle"><svg><use href="#step"/></svg></button>
             <button id="forward" title="Sonraki hamle" aria-label="Sonraki hamle"><svg class="mirror"><use href="#step"/></svg></button>
             <button id="last" title="Son hamle" aria-label="Son hamle"><svg class="mirror"><use href="#jump-end"/></svg></button>
-            <button id="menu" title="Ayarlar" aria-label="Ayarlar"><svg><use href="#menu-icon"/></svg></button>
+            <button id="menu" title="Ayarlar" aria-label="Ayarlar"><svg><use href="#menu-icon"/></svg><span>Ayarlar</span></button>
         </div>
-        <button id="new" class="strong">Yeni oyun</button>
+        <button id="new" class="strong"><svg aria-hidden="true"><use href="#plus-icon"/></svg>Yeni oyun</button>
 
         <footer><a href="https://github.com/Jopseps/satranc">Kaynak kodu</a></footer>
     </main>
@@ -60,22 +77,31 @@
         <form id="setup-form">
             <h2 id="setup-title">Yeni oyun</h2>
             <fieldset>
+                <legend>Rakip</legend>
+                <label><input type="radio" name="opponent" value="bot">Bilgisayar</label>
+                <label><input type="radio" name="opponent" value="friend">Arkadaş</label>
+            </fieldset>
+            <fieldset>
                 <legend>Renk</legend>
                 <label><input type="radio" name="color" value="w">Beyaz</label>
+                <label><input type="radio" name="color" value="random">Rastgele</label>
                 <label><input type="radio" name="color" value="b">Siyah</label>
             </fieldset>
             <fieldset id="levels">
                 <legend>Seviye</legend>
             </fieldset>
+            <fieldset id="times" hidden>
+                <legend>Süre <small>dakika + hamle başına eklenen saniye</small></legend>
+            </fieldset>
             <details id="paste">
                 <summary>PGN veya FEN'den başla</summary>
                 <textarea id="text" rows="3" aria-label="PGN veya FEN"></textarea>
-                <p id="setup-error" role="alert"></p>
             </details>
+            <p id="setup-error" role="alert"></p>
             <p id="setup-warning">Şu anki oyun silinir.</p>
             <div class="row">
                 <button id="cancel" class="plain" type="button">Vazgeç</button>
-                <button class="strong">Başla</button>
+                <button id="start" class="strong">Başla</button>
             </div>
         </form>
     </dialog>
@@ -113,14 +139,35 @@
         <p id="result-reason"></p>
         <p id="result-progress"></p>
         <table id="result-table">
-            <thead><tr><td></td><th scope="col">Sen</th><th scope="col">Stockfish</th></tr></thead>
+            <thead><tr><td></td><th scope="col">Sen</th><th scope="col" id="result-opponent"></th></tr></thead>
             <tbody id="result-rows"></tbody>
         </table>
         <button id="result-again" class="strong">Tekrar oyna</button>
         <div class="row">
-            <button id="result-review" class="plain">Hamlelere bak</button>
-            <button id="result-new" class="plain">Seviye değiştir</button>
+            <button id="result-review" class="plain">Analiz et</button>
+            <button id="result-new" class="plain">Yeni oyun</button>
         </div>
+    </dialog>
+    <dialog id="waiting" aria-labelledby="waiting-title">
+        <h2 id="waiting-title">Arkadaşını çağır</h2>
+        <p id="waiting-text"></p>
+        <input id="link" readonly aria-label="Oyunun linki">
+        <button id="share" class="strong" autofocus></button>
+        <p role="status">Rakip bekleniyor…</p>
+        <button id="waiting-cancel" class="plain">Vazgeç</button>
+    </dialog>
+    <dialog id="invited" aria-labelledby="invited-title">
+        <h2 id="invited-title"></h2>
+        <p id="invited-text"></p>
+        <button id="accept" class="strong">Oyna</button>
+        <button id="invited-cancel" class="plain"></button>
+    </dialog>
+    <dialog id="confirm" closedby="any" aria-labelledby="confirm-title">
+        <h2 id="confirm-title">Pes etmek istiyor musun?</h2>
+        <form method="dialog" class="row even">
+            <button class="plain">Vazgeç</button>
+            <button id="resign-yes" class="strong">Pes et</button>
+        </form>
     </dialog>
     <dialog id="promotion" aria-label="Terfi taşını seç">
         <form method="dialog">
