@@ -39,7 +39,7 @@
             <div id="board" role="group" aria-label="Satranç tahtası"></div>
             <svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg>
         </div>
-        <div id="you">Sen <small id="you-taken"></small> <small id="you-lead"></small> <span id="status" role="status"></span> <button id="jump" hidden></button> <span id="you-clock" class="clock" role="timer" hidden></span></div>
+        <div id="you">Sen <small id="you-taken"></small> <small id="you-lead"></small> <span id="status" role="status"></span> <button id="main-line" hidden>Asıl oyuna dön</button> <button id="jump" hidden></button> <span id="you-clock" class="clock" role="timer" hidden></span></div>
 
         <p id="said" role="status"></p>
 
@@ -58,6 +58,7 @@
             <button id="resign" hidden><svg aria-hidden="true"><use href="#flag-icon"/></svg><span></span></button>
             <button id="draw" hidden><svg aria-hidden="true"><use href="#draw-icon"/></svg><span></span></button>
             <button id="decline" hidden><svg aria-hidden="true"><use href="#close-icon"/></svg>Reddet</button>
+            <button id="claim" class="offered" hidden><svg aria-hidden="true"><use href="#best"/></svg>Galibiyeti al</button>
             <button id="rematch" hidden><svg aria-hidden="true"><use href="#again-icon"/></svg><span></span></button>
             <button id="show-eval" title="Değerlendirme" aria-pressed="false"><svg aria-hidden="true"><use href="#eval-icon"/></svg>Analiz</button>
         </div>
@@ -76,6 +77,7 @@
     <dialog id="setup" aria-labelledby="setup-title">
         <form id="setup-form">
             <h2 id="setup-title">Yeni oyun</h2>
+            <button id="resume" class="plain" type="button" hidden>Bilgisayara karşı yarım kalan oyuna dön</button>
             <fieldset>
                 <legend>Rakip</legend>
                 <label><input type="radio" name="opponent" value="bot">Bilgisayar</label>

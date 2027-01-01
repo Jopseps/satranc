@@ -185,7 +185,12 @@ export function parseGame(text){
         });
         game.load(fields.with(2, real.join("") || "-").join(" "));
     }else{
-        game.loadPgn(text);
+        try{
+            game.loadPgn(text);
+        }catch{
+            game.loadPgn(text.replace(/\{[^}]*\}/g, " ")); // chess.js stumbles over two comments in a row
+        }
+        game.removeComments(); // never shown, and some can't be read back
         if(!game.history().length && !game.getHeaders().FEN) throw new Error("empty");
     }
     // chess.js accepts a position where the king can be captured; the engine doesn't.

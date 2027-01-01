@@ -20,7 +20,7 @@ const ICONS = {
 const BAD = ["Kusurlu (?!)", "Hata (?)", "Büyük hata (??)"];
 const REASONS = {
     mate: "Mat", stalemate: "Pat", repetition: "Tekrar", material: "Yetersiz taş", fifty: "50 hamle",
-    time: "Süre bitti", resign: "Terk", agreed: "Anlaşma", aborted: "Hamle yapılmadı",
+    time: "Süre bitti", resign: "Terk", left: "Rakip ayrıldı", agreed: "Anlaşma", aborted: "Hamle yapılmadı",
 };
 // Minutes + seconds per move, like on Lichess. 0+0 has no clock.
 const TIMES = {
@@ -42,6 +42,7 @@ let showEval = false;
 const BOARDS = ["gray", "brown", "green", "blue"];
 const settings = { board: BOARDS[0], theme: "", volume: .8, badges: true, targets: true, coordinates: true, animation: true };
 let evals = {}; // FEN -> { score, best }. Keyed by position, so a late result is never wrong.
+let mainLine = null; // { pgn, ply }: the game as it was before the user played on from an old position, and where that was
 let view = null; // ply being looked at, null = the live position
 let selected = null;
 let hint = 0; // 1 shows the piece to move, 2 also its target
@@ -87,8 +88,15 @@ function result(){
     return online ? online.result ?? null : boardResult(game);
 }
 
+// The position on the board: the live one, or an old one.
+function shownGame(){
+    return view === null ? game : new Chess(fens[view]);
+}
+
+// Against the bot, an old position can be played on from too.
 function canMove(){
-    return view === null && game.turn() === color && !game.isGameOver() && !result() && (!online || !!online.started);
+    if(view !== null) return !online && fens[view].split(" ")[1] === color;
+    return game.turn() === color && !game.isGameOver() && !result() && (!online || !!online.started);
 }
 
 function save(){
@@ -98,7 +106,7 @@ function save(){
         if(evals[fen]) kept[fen] = evals[fen];
     }
     try{
-        localStorage.setItem("game", JSON.stringify({ pgn, color, level, showEval, evals: kept }));
+        localStorage.setItem("game", JSON.stringify({ pgn, mainLine, color, level, showEval, evals: kept }));
     }catch{
         // Storage is full or blocked: the game still works, it just won't survive a reload.
     }
@@ -124,10 +132,23 @@ function restore(){
         loaded.loadPgn(saved.pgn);
         game = loaded;
         ({ color, level } = saved);
+        mainLine = saved.mainLine?.pgn ? saved.mainLine : null;
         showEval = saved.showEval === true;
         evals = saved.evals ?? {};
     }catch{
         // Unreadable save: start a new game.
+    }
+}
+
+// Is there a game against the bot in the storage that a new one would overwrite?
+function hasSavedGame(){
+    try{
+        const saved = JSON.parse(localStorage.getItem("game"));
+        const loaded = new Chess();
+        loaded.loadPgn(saved.pgn);
+        return !!saved.mainLine || loaded.history().length > 0 && !loaded.isGameOver();
+    }catch{
+        return false;
     }
 }
 
@@ -161,7 +182,7 @@ async function botMove(){
 }
 
 function opponentMoved(move){
-    $("said").textContent = `${opponentName()}: ${PIECES[move.piece]} ${move.from} ${move.to}`;
+    $("said").textContent = `${move.color === color ? "Sen" : opponentName()}: ${PIECES[move.piece]} ${move.from} ${move.to}`;
     if(view === null){
         changed();
         slide();
@@ -180,18 +201,21 @@ function moved(move){
     if(!online && game.isGameOver()) ended(); // online, the server says when it's over
 }
 
+let resultTimer = null;
 function ended(){
     playSound("end", settings.volume, .25);
-    setTimeout(showResultWhenFree, 900, game.fen()); // first let the user see the final position
+    clearTimeout(resultTimer);
+    resultTimer = setTimeout(showResultWhenFree, 900, game.fen()); // first let the user see the final position
 }
 
 function showResultWhenFree(fen){
     if(game.fen() !== fen || !result()) return;
-    if(document.querySelector("dialog[open]")) setTimeout(showResultWhenFree, 300, fen);
+    if(document.querySelector("dialog[open]")) resultTimer = setTimeout(showResultWhenFree, 300, fen);
     else showResult();
 }
 
 function showResult(){
+    clearTimeout(resultTimer); // opened by hand before it came by itself
     $("result").showModal();
     renderResult();
 }
@@ -226,7 +250,7 @@ async function evaluateAll(){
 
 // The hinted squares, as many as asked for. Empty while the position is still being evaluated.
 function hintSquares(){
-    const best = evals[game.fen()]?.best;
+    const best = evals[fens[shownPly()]]?.best;
     return hint && best ? [best.slice(0, 2), best.slice(2, 4)].slice(0, hint) : [];
 }
 
@@ -244,7 +268,8 @@ function takeBack(){
     for(const move of undone) slide(move, true);
 }
 
-function look(ply){
+function look(ply, animate = true){
+    if(drag) endDrag(); // the piece belongs to the position that goes away
     const old = shownPly();
     view = ply >= moves.length ? null : Math.max(0, ply);
     selected = null;
@@ -252,6 +277,7 @@ function look(ply){
     drawings.clear();
     render();
     evaluateAll();
+    if(!animate) return;
     if(shownPly() === old + 1) slide(moves[old]);
     if(shownPly() === old - 1) slide(moves[old - 1], true);
 }
@@ -268,12 +294,18 @@ function applySettings(){
 
 async function tryMove(from, to, dragged = false){
     selected = null;
-    if(!canMove()) return render(); // went back to an old move during a drag
-    const move = game.moves({ verbose: true, square: from }).find(move => move.to === to);
+    if(!canMove()) return render();
+    const move = shownGame().moves({ verbose: true, square: from }).find(move => move.to === to);
     if(!move) return render();
     const promotion = move.promotion && await choosePromotion();
     if(move.promotion && !promotion || !canMove()) return render(); // the time can run out while choosing
     if(online) sendMove({ type: "move", ply: moves.length, from, to, promotion });
+    if(view !== null){
+        // The move that was played anyway: just go on through the game.
+        if(moves[view].lan === from + to + (promotion || "")) return look(view + 1, !dragged);
+        mainLine ??= { pgn, ply: view };
+        for(let i = moves.length; i > view; i--) game.undo();
+    }
     const played = game.move({ from, to, promotion });
     changed();
     if(!dragged) slide();
@@ -297,7 +329,7 @@ function choosePromotion(){
 }
 
 function isOwn(square){
-    return game.get(square)?.color === color;
+    return shownGame().get(square)?.color === color;
 }
 
 function tap(square){
@@ -454,7 +486,7 @@ function renderBoard(){
     const ply = shownPly();
     const shown = new Chess(fens[ply]);
     const last = moves[ply - 1];
-    const targets = selected ? game.moves({ verbose: true, square: selected }).map(move => move.to) : [];
+    const targets = selected ? shown.moves({ verbose: true, square: selected }).map(move => move.to) : [];
     const hinted = hintSquares();
     const labels = badges(shown);
 
@@ -530,8 +562,8 @@ function renderResult(){
     [$("result-title").textContent, $("result-reason").textContent] = ending();
     $("result-opponent").textContent = opponentName();
     $("result-again").textContent = online ? rematchText() : "Tekrar oyna";
-    $("result-again").disabled = online?.rematch === color;
-    $("result-review").disabled = !moves.length;
+    $("result-again").disabled = !!online && !canRematch();
+    $("result-review").disabled = !moves.length || done < moves.length && !failedEngines.size;
     $("result-progress").hidden = done === moves.length;
     $("result-progress").textContent = failedEngines.size ? "Motor yüklenemedi, hamleler incelenemedi." : `Hamleler inceleniyor… ${done}/${moves.length}`;
     $("result-table").hidden = done < moves.length || !moves.length;
@@ -573,7 +605,9 @@ function review(ply){
     $("result").close();
     showEval = true;
     save();
+    listPly = null; // the list gets smaller, so the move has to be scrolled to again
     look(ply);
+    $("graph-ply").focus({ preventScroll: true }); // the arrow keys go through the game from here
 }
 
 function sanOf(fen, lan){
@@ -599,13 +633,20 @@ function commentText(){
     const san = figurines(moves[i].san);
     if(label === undefined) return failedEngines.size ? "Motor yüklenemedi." : `${san}: hesaplanıyor…`;
     if(!label) return isForced(fens[i]) ? `${san}: tek hamle.` : san;
-    const text = [`${san}: ${label.replace(/ \(.*/, "").toLocaleLowerCase("tr")}.`];
+    const name = label.replace(/ \(.*/, "").toLocaleLowerCase("tr");
+    const text = [BAD.includes(label) ? `${san}: ${name}, kazanma şansı ${chanceText(i, i)} → ${chanceText(i, i + 1)}.` : `${san}: ${name}.`];
     const best = evals[fens[i]].best;
     if(label !== "En iyi" && label !== "Kitap" && best !== moves[i].lan) text.push(`En iyisi ${sanOf(fens[i], best)}.`);
     // Only after the game, or it would be a hint.
     const reply = evals[fens[i + 1]]?.best;
-    if(result() && BAD.includes(label) && reply && reply !== "(none)") text.push(`Cevabı ${sanOf(fens[i + 1], reply)}.`);
+    if(result() && BAD.includes(label) && reply && reply !== "(none)") text.push(moves[i].color === color ? `Rakip ${sanOf(fens[i + 1], reply)} oynar.` : `Sen ${sanOf(fens[i + 1], reply)} oynayabilirsin.`);
     return text.join(" ");
+}
+
+// Winning chance at a ply, for the player of moves[i].
+function chanceText(i, ply){
+    const white = winPercent(scoreAt(ply));
+    return `%${Math.round(moves[i].color === "w" ? white : 100 - white)}`;
 }
 
 function mistakes(){
@@ -631,13 +672,15 @@ function renderReview(){
     $("graph-ply").setAttribute("aria-valuetext", ply ? $("comment").textContent : "Başlangıç");
     const count = mistakes().length;
     $("next-mistake").disabled = !count;
-    $("next-mistake").textContent = count ? `Sonraki hatam (${count})` : "Hatan yok";
+    const done = moves.every((move, i) => labelAt(i) !== undefined);
+    $("next-mistake").textContent = count ? `Sonraki hatam (${count})` : done ? "Hatan yok" : failedEngines.size ? "Motor yüklenemedi" : "Hesaplanıyor…";
 }
 
 // --- online ---
 
 function joinGame(id){
     online?.connection.close();
+    mainLine = null;
     const token = playerToken();
     bot.clear();
     analyst.clear();
@@ -669,17 +712,21 @@ function leaveGame(){
 function receive(message){
     if(message.type === "invite") return showInvited("Oyun daveti", `${timeText(message)}, ${COLORS[message.color]} taşlarla oynayacaksın.`, true);
     if(message.type !== "state"){
+        forgetGame();
         leaveGame();
         return showInvited(message.type === "full" ? "Bu oyun dolu" : "Oyun bulunamadı", message.type === "full" ? "İki oyuncu da oyuna girmiş." : "Link yanlış ya da süresi dolmuş.", false);
     }
     const fresh = online.game !== message.game; // just joined, or a rematch
     const finished = !fresh && message.result && !online.result;
     Object.assign(online, message, { at: performance.now() });
+    if(message.result) forgetGame();
+    else if(message.started) rememberGame(online.id);
     if(fresh){
         color = message.color;
         showEval = false;
-        online.pending = null;
+        online.pending = online.offeredAt = online.flagged = null;
         $("result").close();
+        $("setup").close();
     }
     if(message.started){
         $("waiting").close();
@@ -702,6 +749,30 @@ function receive(message){
     }else render();
     if(finished) ended();
     if(message.result) evaluateAll();
+}
+
+// The running game, so that opening the site without its link leads back to it.
+function rememberGame(id){
+    try{
+        localStorage.setItem("online", id);
+    }catch{
+        // Only the link leads back then.
+    }
+}
+
+function forgetGame(){
+    try{
+        localStorage.removeItem("online");
+    }catch{}
+}
+
+function canRematch(){
+    return online.connected && online.rematch !== color;
+}
+
+// Can the win be claimed because the opponent is gone?
+function canClaim(){
+    return online.connected && typeof online.claimIn === "number" && performance.now() - online.at >= online.claimIn;
 }
 
 function sendMove(message){
@@ -734,6 +805,7 @@ function renderClocks(){
             online.connection.send({ type: "flag" });
         }
     }
+    if(online && isPlayingOnline()) $("claim").hidden = !canClaim();
 }
 
 function timeText({ minutes, increment }){
@@ -755,7 +827,8 @@ function showWaiting(){
     $("waiting").showModal();
 }
 
-function showInvited(title, text, playable){
+function showInvited(title, text, playable, onAccept = () => online?.connection.send({ type: "accept" })){
+    $("accept").onclick = onAccept;
     $("invited-title").textContent = title;
     $("invited-text").textContent = text;
     $("accept").hidden = !playable;
@@ -764,7 +837,7 @@ function showInvited(title, text, playable){
 }
 
 function onlineStatus(){
-    if(!online.connected) return "Bağlanılıyor…";
+    if(!online.connected) return online.clocks ? "Bağlantı koptu" : "Bağlanılıyor…";
     if(!online.started) return "Rakip bekleniyor";
     if(online.draw) return online.draw === color ? "Beraberlik teklif edildi" : "Beraberlik teklifi var";
     return game.turn() === color ? "Sıra sende" : "Sıra rakipte";
@@ -774,8 +847,9 @@ function onlineStatus(){
 
 function statusText(){
     if(failedEngines.size && !isPlayingOnline()) return "Motor yüklenemedi, sayfayı yenile";
-    if(view !== null) return "Eski konum";
-    if(result()) return ending().join(" · ");
+    if(online && !online.connected && !result()) return onlineStatus();
+    if(view !== null && !hint) return canMove() ? "Buradan oyna" : "Eski konum";
+    if(result() && view === null) return ending().join(" · ");
     if(online) return onlineStatus();
     if(hint) return hintSquares().length ? `İpucu: ${hintSquares().join(" → ")}` : "İpucu hesaplanıyor…";
     return game.turn() === color ? "Sıra sende" : "Stockfish düşünüyor…";
@@ -796,9 +870,11 @@ function renderCaptures(){
 function renderPanel(){
     const ply = shownPly();
     $("status").textContent = statusText();
+    $("status").classList.toggle("bad", !!online && !online.connected && !result());
     $("you").classList.toggle("old", view !== null);
     $("jump").hidden = view === null && !result();
     $("jump").textContent = view === null ? "Sonuç" : "Sona dön";
+    $("main-line").hidden = !mainLine || !!online || view !== null;
     $("bot-name").textContent = opponentName();
     $("bot-level").textContent = !online ? `seviye ${level} · ${LEVELS[level].name}` : online.started && !online.present[color === "w" ? "b" : "w"] ? "bağlı değil" : "";
     renderTools();
@@ -823,18 +899,23 @@ function renderTools(){
     const playing = isPlayingOnline();
     const offered = playing && online.draw && online.draw !== color;
     $("undo").hidden = $("hint").hidden = !!online;
-    $("show-eval").hidden = $("new").hidden = playing;
+    $("show-eval").hidden = playing;
+    // No way out of a normal game, but nobody may get stuck in one that can't go on.
+    $("new").hidden = playing && online.connected && !!online.started && online.minutes > 0 && online.present[color === "w" ? "b" : "w"];
+    if(!playing) $("claim").hidden = true;
     $("resign").hidden = $("draw").hidden = !playing;
     $("decline").hidden = !offered;
     $("rematch").hidden = !online || playing;
     if(!online) return;
-    $("resign").disabled = !online.started;
+    const connected = online.connected && !!online.started;
+    $("resign").disabled = $("resign-yes").disabled = $("decline").disabled = !connected;
     $("resign").lastChild.textContent = moves.length < 2 ? "İptal et" : "Pes et";
-    $("draw").disabled = !online.started || online.draw === color || (!offered && online.offeredAt === moves.length);
+    $("draw").disabled = !connected || online.draw === color || (!offered && online.offeredAt === moves.length);
     $("draw").lastChild.textContent = offered ? "Kabul et" : online.draw === color ? "Teklif edildi" : "Beraberlik";
     $("draw").classList.toggle("offered", !!offered);
     $("rematch").lastChild.textContent = rematchText();
-    $("rematch").disabled = online.rematch === color;
+    $("rematch").disabled = !canRematch();
+    $("rematch").classList.toggle("offered", !!online.rematch && online.rematch !== color);
 }
 
 // Without a score yet, the previous one stays, dimmed.
@@ -859,21 +940,24 @@ function renderMoves(){
         list.replaceChildren(...moveRows());
     }
     // Marks change in place: evaluations arrive while the user is scrolling and clicking here.
+    let widened = false;
     list.querySelectorAll("button").forEach((button, i) => {
         const label = showEval ? labelAt(i) : undefined;
+        if(button.lastChild.title !== (label ?? "")) widened = true;
         button.title = label ?? "";
         setBadge(button.lastChild, label);
         button.ariaCurrent = i + 1 === ply ? "true" : null;
     });
-    if(!rebuild && ply === listPly) return;
+    if(!rebuild && ply === listPly && !widened) return;
+    const moved = rebuild || ply !== listPly;
     listPly = ply;
     // Scrolls the list only; scrollIntoView would move the whole page on phones.
     const current = list.querySelector("[aria-current]");
-    if(!current) return list.scrollTop = 0;
+    if(!current) return list.scrollTop = list.scrollLeft = 0;
     const box = list.getBoundingClientRect();
     const { top, bottom } = current.getBoundingClientRect();
-    if(top < box.top) list.scrollTop -= box.top - top;
-    if(bottom > box.bottom) list.scrollTop += bottom - box.bottom;
+    if(moved && top < box.top) list.scrollTop -= box.top - top;
+    if(moved && bottom > box.bottom) list.scrollTop += bottom - box.bottom;
     // On phones the list is one line: the move goes to the middle.
     const { left, right } = current.getBoundingClientRect();
     list.scrollLeft += (left + right - box.left - box.right) / 2;
@@ -932,9 +1016,31 @@ window.addEventListener("resize", () => {
     listPly = null;
     renderMoves();
 });
+$("main-line").onclick = () => {
+    game = new Chess();
+    const { pgn: original, ply } = mainLine;
+    game.loadPgn(original);
+    mainLine = null;
+    changed();
+    look(ply); // back to where the user left it
+};
+// Scrolling goes through the moves: down is forward. Touchpads send many small steps, a wheel sends big ones.
+let scrolled = 0;
+for(const id of ["play", "graph-box"]){
+    $(id).addEventListener("wheel", event => {
+        if(event.ctrlKey || !event.deltaY) return; // ctrl zooms the page
+        event.preventDefault();
+        if(scrolled * event.deltaY < 0) scrolled = 0;
+        scrolled += event.deltaMode ? Math.sign(event.deltaY) * 100 : event.deltaY;
+        if(Math.abs(scrolled) < 80) return;
+        $(scrolled > 0 ? "forward" : "back").click();
+        scrolled = 0;
+    }, { passive: false });
+}
 $("jump").onclick = () => view === null ? showResult() : look(moves.length);
 $("show-eval").onclick = () => {
     showEval = !showEval;
+    listPly = null;
     save();
     render();
 };
@@ -956,7 +1062,9 @@ function renderSetup(){
     $("levels").hidden = $("paste").hidden = friend;
     $("times").hidden = !friend;
     $("start").textContent = friend ? "Link oluştur" : "Başla";
-    $("setup-warning").hidden = friend || !!online || !moves.length || game.isGameOver();
+    // A game against a friend leaves the saved one alone.
+    $("setup-warning").hidden = friend || !(online ? hasSavedGame() : mainLine || moves.length && !game.isGameOver());
+    $("resume").hidden = !online || !hasSavedGame();
 }
 $("setup-form").onchange = event => {
     if(event.target.name !== "opponent") return;
@@ -967,6 +1075,7 @@ $("setup-form").onchange = event => {
 $("result-again").onclick = () => {
     if(online) return askRematch();
     $("result").close();
+    if(mainLine) return $("new").click(); // asks first: the original game would be gone
     game = new Chess();
     changed();
 };
@@ -983,14 +1092,18 @@ function askRematch(){
     online.connection.send({ type: "rematch" });
 }
 $("rematch").onclick = askRematch;
-$("resign").onclick = () => moves.length < 2 ? online.connection.send({ type: "resign" }) : $("confirm").showModal();
+$("resume").onclick = () => {
+    $("setup").close();
+    leaveGame();
+};
+$("claim").onclick = () => online.connection.send({ type: "claim" });
+$("resign").onclick = () => moves.length < 2 ? online.connection.send({ type: "abort" }) : $("confirm").showModal();
 $("resign-yes").onclick = () => online?.connection.send({ type: "resign" });
 $("draw").onclick = () => {
     online.offeredAt = moves.length;
     online.connection.send({ type: "draw" });
 };
 $("decline").onclick = () => online.connection.send({ type: "decline" });
-$("accept").onclick = () => online.connection.send({ type: "accept" });
 $("link").onfocus = () => $("link").select();
 $("share").onclick = async () => {
     try{
@@ -1000,16 +1113,19 @@ $("share").onclick = async () => {
             $("share").textContent = "Kopyalandı";
         }
     }catch{
+        if(!canShare) $("share").textContent = "Kopyalanamadı";
         $("link").focus(); // not allowed, or closed: the link can still be copied by hand
     }
 };
 $("waiting-cancel").onclick = $("waiting").oncancel = () => {
     $("waiting").close();
+    online.connection.send({ type: "cancel" }); // or a friend could still join a game without anyone in it
     leaveGame();
 };
 $("invited-cancel").onclick = $("invited").oncancel = () => {
     $("invited").close();
     if(online) leaveGame();
+    else forgetGame();
 };
 $("menu").onclick = () => {
     const { elements } = $("settings-form");
@@ -1046,8 +1162,8 @@ $("setup-form").onsubmit = async event => {
         $("setup-error").textContent = "";
         try{
             const id = await createGame({ minutes, increment, color: elements.color.value, token: playerToken() });
+            if($("setup").open) joinGame(id); // else cancelled meanwhile
             $("setup").close();
-            joinGame(id);
         }catch(error){
             $("setup-error").textContent = error.message === "429" ? "Çok fazla oyun açtın, bir dakika bekle." : "Oyun açılamadı, internetini kontrol et.";
         }
@@ -1063,6 +1179,7 @@ $("setup-form").onsubmit = async event => {
     }
     if(online) leaveGame();
     game = started;
+    mainLine = null;
     color = elements.color.value === "random" ? (Math.random() < .5 ? "w" : "b") : elements.color.value;
     level = Number(elements.level.value);
     $("text").value = "";
@@ -1101,10 +1218,19 @@ setInterval(() => online && renderClocks(), 100);
 restoreSettings();
 applySettings();
 const invitation = new URLSearchParams(location.search).get("oyun");
-if(/^[a-z0-9]{10}$/.test(invitation)) joinGame(invitation);
+const isGameId = id => /^[a-z0-9]{10}$/.test(id);
+restore();
+if(isGameId(invitation)) joinGame(invitation);
 else{
-    restore();
     changed();
+    let running = null;
+    try{
+        running = localStorage.getItem("online");
+    }catch{}
+    if(isGameId(running)) showInvited("Devam eden oyunun var", "Arkadaşınla başladığın oyun bitmedi.", true, () => {
+        $("invited").close();
+        joinGame(running);
+    });
 }
 
 // Without the book the page still works, opening moves just get the usual labels.

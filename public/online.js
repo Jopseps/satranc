@@ -21,11 +21,12 @@ export async function createGame(options){
     return (await response.json()).id;
 }
 
-const PING = 8000;
+const PING = 4000;
+const PATIENCE = 6000; // a ping without an answer for this long means the connection is dead
 
 export function connect(id, token, onMessage, onConnected){
     let socket = null;
-    let heard = 0; // when the server last sent anything
+    let asked = 0; // when the ping was sent that isn't answered yet, or the connection was started
     let tries = 0;
     let timer = null;
     let closed = false;
@@ -33,11 +34,11 @@ export function connect(id, token, onMessage, onConnected){
     function open(){
         clearTimeout(timer);
         const current = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/games/${id}`);
-        heard = Date.now();
+        asked = Date.now();
         current.onopen = () => current.send(JSON.stringify({ type: "join", token }));
         current.onmessage = ({ data }) => {
             if(current !== socket) return;
-            heard = Date.now();
+            asked = 0;
             tries = 0;
             onConnected(true);
             if(data !== "pong") onMessage(JSON.parse(data));
@@ -45,28 +46,35 @@ export function connect(id, token, onMessage, onConnected){
         current.onclose = () => current === socket && lost();
     }
 
-    function lost(){
+    function lost(delay = Math.min(500 * 2 ** tries++, 8000)){
         socket.onclose = null;
         socket.close();
         socket = null;
         if(closed) return;
         onConnected(false);
-        timer = setTimeout(open, Math.min(500 * 2 ** tries++, 8000));
+        timer = setTimeout(open, delay);
     }
 
-    // A phone that changes network gets no close event, only silence.
-    const pinging = setInterval(() => {
+    // A phone that changes network gets no close event, only silence. What counts is an unanswered ping,
+    // not the time since the last message: browsers slow the timers of hidden tabs down to one a minute.
+    function check(){
         if(!socket) return;
-        if(Date.now() - heard > PING * 2) lost();
-        else if(socket.readyState === WebSocket.OPEN) socket.send("ping");
-    }, PING);
-    const wake = () => {
-        if(document.hidden || closed) return;
-        if(!socket) open();
-        else if(Date.now() - heard > PING * 2) lost();
+        if(asked){
+            if(Date.now() - asked >= PATIENCE) lost();
+        }else if(socket.readyState === WebSocket.OPEN){
+            asked = Date.now();
+            socket.send("ping");
+        }
+    }
+    const pinging = setInterval(check, PING);
+    const onVisible = () => {
+        if(document.hidden) return;
+        if(socket) check();
+        else open();
     };
-    document.addEventListener("visibilitychange", wake);
-    window.addEventListener("online", wake);
+    const onNetwork = () => socket ? lost(0) : open(); // the old connection belongs to the old network
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onNetwork);
     open();
 
     return {
@@ -77,8 +85,8 @@ export function connect(id, token, onMessage, onConnected){
             closed = true;
             clearInterval(pinging);
             clearTimeout(timer);
-            document.removeEventListener("visibilitychange", wake);
-            window.removeEventListener("online", wake);
+            document.removeEventListener("visibilitychange", onVisible);
+            window.removeEventListener("online", onNetwork);
             if(socket) lost();
         },
     };

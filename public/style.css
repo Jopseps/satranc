@@ -41,11 +41,12 @@ main{
 /* For screen readers only. */
 #said{ position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #status{ margin-left: auto; flex: none; font-weight: 400; color: var(--muted); }
-#jump{ flex: none; background: none; border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; font-size: 12px; }
-#jump:hover{ background: var(--hover); }
+#jump, #main-line{ flex: none; background: none; border: 1px solid var(--border); border-radius: 4px; padding: 3px 8px; font-size: 12px; }
+#jump:hover, #main-line:hover{ background: var(--hover); }
+#status.bad{ color: light-dark(#c0281f, #ff8a80); font-weight: 600; }
 .stale{ opacity: .5; }
 
-#play{ grid-area: play; position: relative; container-type: inline-size; }
+#play{ grid-area: play; align-self: start; position: relative; container-type: inline-size; }
 #board{ --mark: #0003; aspect-ratio: 1; display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); touch-action: none; user-select: none; -webkit-user-select: none; }
 #board button{ position: relative; border: 0; padding: 0; min-width: 0; min-height: 0; --square: var(--light-square); --other: var(--dark-square); background: var(--square); }
 #board button.dark{ --square: var(--dark-square); --other: var(--light-square); }
@@ -108,7 +109,7 @@ main{
 .mirror{ transform: scaleX(-1); }
 .line{ fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .strong{ background: var(--strong); color: var(--strong-text); border: 0; border-radius: 4px; padding: 11px; font-weight: 700; }
-.strong:hover{ opacity: .85; }
+@media (hover: hover){ .strong:hover{ opacity: .85; } }
 #new{ grid-area: new; margin-top: 8px; }
 #menu span, #new svg{ display: none; } /* phones only */
 
@@ -143,7 +144,7 @@ dialog{ margin: auto; background: var(--surface); color: var(--text); border: 1p
 dialog::backdrop{ background: #0008; }
 #setup{ width: min(400px, 94vw); }
 #waiting[open], #invited[open], #confirm[open]{ width: min(360px, 94vw); display: grid; gap: 14px; text-align: center; }
-#waiting .plain, #invited .plain{ padding: 9px; }
+#waiting .plain, #invited .plain, #resume{ padding: 9px; }
 #link{ width: 100%; padding: 10px; font: inherit; text-align: center; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
 #times label{ flex-basis: 22%; }
 legend small{ color: var(--muted); }
@@ -197,8 +198,29 @@ summary{ cursor: pointer; }
 #promotion button{ background: #bbb; color: #222; border: 0; border-radius: 4px; margin: 2px; padding: 6px; }
 #promotion img{ display: block; width: min(60px, 14vw); }
 
-/* Phones: like the chess apps. The board fills the width, the moves are one line, the buttons are at the thumb. */
-@media (max-width: 760px){
+/* Phones and low screens: graph and button side by side. */
+@media (max-width: 760px) and (max-aspect-ratio: 11/10), (max-height: 520px) and (min-aspect-ratio: 11/10){
+    #review:not([hidden]){ display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; }
+    #comment{ grid-column: 1 / -1; }
+    #graph-box{ height: 48px; margin: 0; }
+    #next-mistake{ width: 92px; margin: 0; padding: 4px; }
+}
+
+/* A phone on its side: the board fills the height, everything else stands next to it. */
+@media (max-height: 520px) and (min-aspect-ratio: 11/10){
+    :root{ --size: min(100dvh - 76px, 100vw - 324px); }
+    main{ grid-template: "bot moves" 32px "play moves" 1fr "play review" auto "play tools" auto "play nav" auto "you new" 32px / var(--size) 240px; column-gap: 12px; padding: 6px 0; }
+    #review{ padding: 4px 8px; }
+    #graph-box{ height: 36px; }
+    #tools button, #nav button{ padding: 4px 0; }
+    #tools svg, #nav svg{ width: 20px; height: 20px; }
+    #new{ margin: 2px 0 0; padding: 0; }
+    .clock{ padding: 1px 8px; }
+    footer{ display: none; }
+}
+
+/* Upright phones: like the chess apps. The board fills the width, the moves are one line, the buttons are at the thumb. */
+@media (max-width: 760px) and (max-aspect-ratio: 11/10){
     :root{ --size: min(100vw, 100dvh - 216px); }
     main{
         grid-template: "bot bot bot bot bot" 44px "play play play play play" auto "you you you you you" 44px "back moves moves moves forward" 44px "review review review review review" auto "foot foot foot foot foot" 1fr "menu new tools tools tools" auto / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
@@ -207,8 +229,15 @@ summary{ cursor: pointer; }
     main:has(#new[hidden]){ grid-template-areas: "bot bot bot bot bot" "play play play play play" "you you you you you" "back moves moves moves forward" "review review review review review" "foot foot foot foot foot" "menu tools tools tools tools"; }
     #bot, #you{ gap: 6px; padding: 0 10px; }
     #you-taken, #bot-taken{ font-size: 14px; letter-spacing: -3.5px; padding-right: 4px; }
-    #you.old #status{ display: none; } /* "Sona dön" says it, and there is no room for both */
-    #you.old #jump{ margin-left: auto; }
+    /* No room for it next to a clock; "Sona dön" says it too. */
+    #you.old:has(.clock:not([hidden])) #status:not(.bad){ display: none; }
+    #you.old:has(.clock:not([hidden])) #jump{ margin-left: auto; }
+    #jump, #main-line{ min-height: 38px; }
+    #moves button{ min-height: 42px; }
+    .setting, summary{ min-height: 40px; align-content: center; }
+    #result-table td button{ min-width: 48px; min-height: 36px; }
+    #result-table th, #result-table td{ padding: 2px 4px; }
+    .strong:hover{ opacity: 1; }
     #play{ width: var(--size); justify-self: center; }
     /* At the screen's edge a badge has to stay inside the board. */
     #board button:nth-child(8n) .badge{ transform: translate(0, -37%); }
@@ -228,12 +257,9 @@ summary{ cursor: pointer; }
     #moves li{ display: flex; flex: none; }
     #moves li > i{ display: none; }
     #moves button{ white-space: nowrap; }
-    /* Graph and button side by side, so both are above the bottom bar on a small phone. */
-    #review{ border-width: 1px 0 0; padding: 6px 10px; display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; }
-    #review[hidden]{ display: none; }
-    #comment{ grid-column: 1 / -1; }
-    #graph-box{ height: 48px; margin: 0; }
-    #next-mistake{ width: 92px; margin: 0; padding: 4px; }
+    #review{ border-width: 1px 0 0; padding: 6px 10px; }
+    /* Comment, graph and "Sonraki hatam" always fit above the bottom bar. */
+    main:has(#graph-box:not([hidden])){ --size: min(100vw, 100dvh - 322px); }
 
     #tools, #menu, #new{ position: sticky; bottom: 0; z-index: 5; margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: var(--surface); }
     #tools{ grid-area: tools; }
