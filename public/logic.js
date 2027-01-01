@@ -228,6 +228,27 @@ export function premoveTargets({ type, color }, from){
         .map(rank => file + rank));
 }
 
+// The position as it will look after the queued premoves: { board, valid }. valid counts the premoves
+// that still have their piece; from the first one that doesn't, the rest make no sense.
+export function premoveBoard(fen, color, premoves){
+    const board = new Chess(fen);
+    let valid = 0;
+    for(const { from, to } of premoves){
+        const piece = board.get(from);
+        if(piece?.color !== color || !premoveTargets(piece, from).includes(to)) break;
+        board.remove(from);
+        board.put({ color, type: piece.type === "p" && /[18]/.test(to[1]) ? "q" : piece.type }, to);
+        // Castling takes the rook along, so that it can be premoved from its new square.
+        const files = to.charCodeAt(0) - from.charCodeAt(0);
+        if(piece.type === "k" && Math.abs(files) === 2){
+            const rook = board.remove((files > 0 ? "h" : "a") + to[1]);
+            if(rook) board.put(rook, (files > 0 ? "f" : "d") + to[1]);
+        }
+        valid++;
+    }
+    return { board, valid };
+}
+
 // Plies to undo so that it is color's turn again; 0 = nothing to take back.
 export function undoCount(plies, turn, color){
     const count = turn === color ? 2 : 1;

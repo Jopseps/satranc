@@ -5,7 +5,7 @@ import { Chess } from "./public/vendor/chess.js";
 import { createEngine } from "./public/engine.js";
 import { readFileSync } from "node:fs";
 import { act, canMate, checkTime, clockOf, newRoom, readOptions, seatOf, stateFor } from "./server/rules.js";
-import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, isSacrifice, material, moveLabel, nextKeyPly, parseGame, parseScore, premoveTargets, scoreText, undoCount, winPercent } from "./public/logic.js";
+import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, isSacrifice, material, moveLabel, nextKeyPly, parseGame, parseScore, premoveBoard, premoveTargets, scoreText, undoCount, winPercent } from "./public/logic.js";
 
 test("scores are read from White's view", () => {
     assert.deepEqual(parseScore("info depth 3 score cp 34 nodes 9 pv e2e4", "w"), { cp: 34 });
@@ -179,6 +179,16 @@ test("premove squares", () => {
     assert.equal(targets("k", "e1"), "c1 d1 d2 e2 f1 f2 g1");
     assert.equal(targets("k", "e4").split(" ").length, 8);
     assert.equal(premoveTargets({ type: "q", color: "w" }, "d4").length, 27);
+});
+
+test("queued premoves", () => {
+    const start = new Chess().fen();
+    const queue = (...list) => list.map(move => ({ from: move.slice(0, 2), to: move.slice(2) }));
+    const { board, valid } = premoveBoard(start, "w", queue("e2e4", "f1c4", "g1f3", "e1g1", "f1e1"));
+    assert.equal(valid, 5);
+    assert.deepEqual([board.get("c4").type, board.get("g1").type, board.get("e1").type, board.get("f1")], ["b", "k", "r", undefined]);
+    assert.equal(premoveBoard(start, "w", queue("e2e4", "e4e5", "e2e3", "g1f3")).valid, 2); // nothing left on e2
+    assert.equal(premoveBoard("4k3/P7/8/8/8/8/8/4K3 b - - 0 1", "w", queue("a7a8", "a8h1")).valid, 2); // it is a queen by then
 });
 
 test("arrows", () => {

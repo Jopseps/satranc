@@ -2,7 +2,7 @@ import { Chess } from "./vendor/chess.js";
 import { createEngine } from "./engine.js";
 import { connect, createGame, playerToken } from "./online.js";
 import { playSound } from "./sound.js";
-import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, material, moveLabel, nextKeyPly, parseGame, premoveTargets, scoreText, towards, undoCount, winPercent } from "./logic.js";
+import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, material, moveLabel, nextKeyPly, parseGame, premoveBoard, premoveTargets, scoreText, towards, undoCount, winPercent } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const PIECES = { p: "piyon", n: "at", b: "fil", r: "kale", q: "vezir", k: "şah" };
@@ -58,7 +58,7 @@ let view = null; // ply being looked at, null = the live position
 let variation = null;
 let walk = null; // timer while "İleri" plays its way to the next key move
 let selected = null;
-let premove = null; // { from, to }: played as soon as the opponent has moved, if it is legal then
+let premoves = []; // [{ from, to }]: one is played each time the opponent has moved, if it is legal then
 let hint = 0; // 1 shows the piece to move, 2 also its target
 let drag = null; // { square, img, x, y (middle of its square), startX, startY, moved }
 let drawings = new Set(); // drawn with the right button: "e2e4" is an arrow, "e4e4" a marked square
@@ -112,12 +112,23 @@ function canPremove(){
     return settings.premove && view === null && !variation && game.turn() !== color && !game.isGameOver() && !result() && (!online || !!online.started);
 }
 
-function playPremove(next){
-    if(!next || !canMove()) return;
+// The pieces as the player sees them, with the queued premoves made.
+function ownPosition(){
+    return canPremove() ? premoveBoard(game.fen(), color, premoves).board : shownGame();
+}
+
+// Plays the first of the queue and keeps the rest. A move that isn't legal any more drops them all.
+function playPremove(queue){
+    const [next, ...rest] = queue;
+    if(!next || !canMove() || !game.moves({ verbose: true, square: next.from }).some(move => move.to === next.to)) return;
     // The piece already stands on its target, so nothing glides; "q" because there is no time to ask.
     tryMove(next.from, next.to, true, "q");
     // Taking back on that square: the opponent's glide would now move our piece.
-    $("board").querySelector(`[data-square=${next.to}] img`).getAnimations().forEach(animation => animation.cancel());
+    premoves = rest;
+    render();
+    for(const { from, to } of queue){
+        for(const square of [from, to]) $("board").querySelector(`[data-square=${square}] img`).getAnimations().forEach(animation => animation.cancel());
+    }
 }
 
 // Against the bot, an old position can be played on from too.
@@ -184,7 +195,8 @@ function hasSavedGame(){
 // Call after every change to the game.
 function changed(){
     clearTimeout(walk);
-    view = selected = variation = premove = null;
+    view = selected = variation = null;
+    premoves = [];
     hint = 0;
     drawings.clear();
     $("message").textContent = "";
@@ -212,8 +224,9 @@ async function botMove(){
 }
 
 function opponentMoved(move){
-    const next = premove;
-    premove = null;
+    const queue = premoves;
+    const held = selected; // picked for the next premove
+    premoves = [];
     $("said").textContent = `${move.color === color ? "Sen" : opponentName()}: ${PIECES[move.piece]} ${move.from} ${move.to}`;
     if(view === null){
         changed();
@@ -225,7 +238,11 @@ function opponentMoved(move){
         evaluateAll();
     }
     moved(move);
-    playPremove(next);
+    playPremove(queue);
+    if(held && !drag && (canMove() || canPremove()) && isOwn(held)){
+        selected = held;
+        render();
+    }
 }
 
 // Sound and result window, for real moves only, not for loading a finished game.
@@ -306,7 +323,8 @@ function look(ply, animate = true){
     if(drag) endDrag(); // the piece belongs to the position that goes away
     const old = shownPly();
     view = ply >= moves.length ? null : Math.max(0, ply);
-    selected = variation = premove = null;
+    selected = variation = null;
+    premoves = [];
     hint = 0;
     drawings.clear();
     render();
@@ -329,7 +347,8 @@ function applySettings(){
 async function tryMove(from, to, dragged = false, promoteTo){
     selected = null;
     if(canPremove()){
-        premove = premoveTargets(game.get(from), from).includes(to) ? { from, to } : null;
+        const piece = ownPosition().get(from);
+        if(piece?.color === color && premoveTargets(piece, from).includes(to)) premoves.push({ from, to });
         return render();
     }
     if(!canMove()) return render();
@@ -367,14 +386,15 @@ function choosePromotion(){
 }
 
 function isOwn(square){
-    return shownGame().get(square)?.color === color;
+    return ownPosition().get(square)?.color === color;
 }
 
 function tap(square){
     const early = canPremove();
     if(!early && !canMove()) return;
     // A premove may go to an own piece, to take back when it gets taken.
-    if(selected && selected !== square && (early ? premoveTargets(game.get(selected), selected).includes(square) : !isOwn(square))) return tryMove(selected, square);
+    if(selected && selected !== square && (early ? premoveTargets(ownPosition().get(selected), selected).includes(square) : !isOwn(square))) return tryMove(selected, square);
+    if(early && !isOwn(square)) premoves = []; // a tap elsewhere takes them back; phones have no right button
     selected = isOwn(square) && selected !== square ? square : null;
     render();
 }
@@ -411,14 +431,11 @@ $("board").addEventListener("contextmenu", event => {
 });
 $("board").addEventListener("pointerdown", event => {
     const square = event.target.closest("button")?.dataset.square;
-    // The right button takes a premove back; otherwise it draws.
-    if(event.button === 2 && (premove || selected && canPremove())){
-        premove = selected = null;
+    // The right button takes the premoves back; otherwise it draws.
+    if(event.button === 2 && (premoves.length || selected && canPremove())){
+        premoves = [];
+        selected = null;
         return render();
-    }
-    if(event.button === 0 && premove){ // any new press replaces it
-        premove = null;
-        render();
     }
     if(event.button === 2 && square && !drag) drawing = { from: square, to: square };
     if(event.button === 0 && drawings.size){
@@ -546,12 +563,16 @@ function badges(shown){
 
 function renderBoard(){
     const ply = shownPly();
-    const shown = new Chess(variation ? variation.fens[variation.at] : fens[ply]);
+    let shown = new Chess(variation ? variation.fens[variation.at] : fens[ply]);
     const last = variation ? variation.moves[variation.at - 1] ?? moves[ply - 1] : moves[ply - 1];
-    if(premove && !canPremove()) premove = null;
-    const targets = !selected ? [] : canPremove() ? premoveTargets(shown.get(selected), selected) : shown.moves({ verbose: true, square: selected }).map(move => move.to);
     const checked = shown.inCheck() && shown.turn();
-    if(premove) shown.put(shown.remove(premove.from), premove.to); // shown where it is going, like on chess.com
+    if(!canPremove()) premoves = [];
+    else{
+        const ahead = premoveBoard(shown.fen(), color, premoves); // pieces shown where they are going, like on chess.com
+        premoves.length = ahead.valid;
+        shown = ahead.board;
+    }
+    const targets = !selected ? [] : canPremove() ? premoveTargets(shown.get(selected), selected) : shown.moves({ verbose: true, square: selected }).map(move => move.to);
     const hinted = hintSquares();
     const labels = variation ? variation.best && variation.at === 1 ? { [last.to]: "En iyi" } : {} : badges(shown);
 
@@ -577,8 +598,8 @@ function renderBoard(){
             movable: piece?.color === color && (canMove() || canPremove()),
             dark: (file + rank) % 2 === 1,
             last: square === last?.from || square === last?.to,
-            check: piece?.type === "k" && piece.color === checked && square !== premove?.to,
-            premove: square === premove?.from || square === premove?.to,
+            check: piece?.type === "k" && piece.color === checked && !premoves.some(premove => premove.to === square),
+            premove: premoves.some(premove => premove.from === square || premove.to === square),
             selected: square === selected,
             target: targets.includes(square),
             full: !!piece,
@@ -911,11 +932,11 @@ function receive(message){
     const next = message.moves.at(-1);
     if(!fresh && next && known === message.moves.slice(0, -1).join(" ")) opponentMoved(game.move(next));
     else if(fresh || known !== message.moves.join(" ")){
-        const next = fresh ? null : premove; // more than one move arrived, e.g. after reconnecting
+        const queue = fresh || message.refused ? [] : premoves; // more than one move arrived, e.g. after reconnecting
         game = new Chess();
         for(const move of message.moves) game.move(move);
         changed();
-        playPremove(next);
+        playPremove(queue);
     }else render();
     if(finished) ended();
     if(message.result) evaluateAll();
