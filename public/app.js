@@ -59,7 +59,7 @@ let variation = null;
 let walk = null; // timer while "İleri" plays its way to the next key move
 let selected = null;
 let hint = 0; // 1 shows the piece to move, 2 also its target
-let drag = null; // { square, img, x, y, moved }
+let drag = null; // { square, img, x, y (middle of its square), startX, startY, moved }
 let drawings = new Set(); // drawn with the right button: "e2e4" is an arrow, "e4e4" a marked square
 let drawing = null; // { from, to } while the right button is down
 // The game against a person: its id, the connection, and everything the server last said about it (see stateFor in server/rules.js).
@@ -367,6 +367,7 @@ function markDrop(button){
 
 function endDrag(){
     markDrop(null);
+    document.documentElement.classList.remove("grabbing");
     drag.img.classList.remove("dragged");
     drag.img.style.transform = "";
     drag = null;
@@ -405,20 +406,24 @@ document.addEventListener("pointercancel", () => {
 $("board").addEventListener("pointerdown", event => {
     const button = event.target.closest("button");
     if(drag || event.button !== 0 || !button || !canMove() || !isOwn(button.dataset.square)) return;
-    drag = { square: button.dataset.square, img: button.firstChild, x: event.clientX, y: event.clientY, moved: false };
+    const { left, top, width, height } = button.getBoundingClientRect();
+    drag = { square: button.dataset.square, img: button.firstChild, x: left + width / 2, y: top + height / 2, startX: event.clientX, startY: event.clientY, moved: false };
+    document.documentElement.classList.add("grabbing");
+    drag.img.classList.add("dragged");
+    follow(event); // the piece jumps under the pointer as soon as it is held, like on chess.com
 });
+function follow(event){
+    drag.img.style.transform = `translate(${event.clientX - drag.x}px, ${event.clientY - drag.y}px)`;
+}
 document.addEventListener("pointermove", event => {
     if(!drag) return;
-    const x = event.clientX - drag.x;
-    const y = event.clientY - drag.y;
+    follow(event);
     if(!drag.moved){
-        if(Math.hypot(x, y) < 5) return;
+        if(Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 5) return;
         drag.moved = true;
-        drag.img.classList.add("dragged");
         selected = drag.square;
         render();
     }
-    drag.img.style.transform = `translate(${x}px, ${y}px)`;
     markDrop(squareAt(event));
 });
 document.addEventListener("pointerup", event => {
@@ -526,6 +531,7 @@ function renderBoard(){
         img.hidden = !piece;
         if(piece && img.getAttribute("src") !== pieceUrl(piece)) img.src = pieceUrl(piece);
         const classes = {
+            movable: piece?.color === color && canMove(),
             dark: (file + rank) % 2 === 1,
             last: square === last?.from || square === last?.to,
             check: piece?.type === "k" && piece.color === shown.turn() && shown.inCheck(),
