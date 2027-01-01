@@ -13,6 +13,9 @@
 <body>
     <svg hidden>
         <g id="question" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8.4 8.7a3.6 3.6 0 1 1 5.4 3.1c-1.2.7-1.8 1.4-1.8 2.9"/><path d="M12 18.6v.01"/></g>
+        <symbol id="brilliant" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" d="M8.5 5.4v8.9M8.5 18.6v.01M15.5 5.4v8.9M15.5 18.6v.01"/></symbol>
+        <symbol id="great" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" d="M12 5.4v8.6M12 18.6v.01"/></symbol>
+        <symbol id="miss" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" d="M7 7l10 10M17 7L7 17"/></symbol>
         <symbol id="best" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3.6l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9-5.3-2.9-5.3 2.9 1.1-5.9-4.3-4.1 5.9-.8z"/></symbol>
         <symbol id="excellent" viewBox="0 0 24 24"><path fill="currentColor" d="M4 10.8h3.3v8.7H4zM8.8 10.8l3.4-7c1.5 0 2.4 1 2.4 2.4V9h4.2c1.2 0 2 1.1 1.7 2.2l-1.6 6.5c-.3 1.1-1.2 1.8-2.3 1.8H8.8z"/></symbol>
         <symbol id="good" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" d="M5.8 12.6l4.2 4.2 8.4-9.2"/></symbol>
@@ -45,12 +48,22 @@
 
         <ol id="moves" aria-label="Hamleler"></ol>
         <section id="review" aria-label="Analiz" hidden>
-            <p id="comment"></p>
+            <div id="comment">
+                <p id="comment-head"><b id="comment-badge"></b><span id="comment-title"></span><output id="comment-score" hidden></output></p>
+                <p id="comment-text"></p>
+            </div>
+            <div id="review-buttons">
+                <button id="explain" class="plain">Açıkla</button>
+                <button id="show-best" class="plain">En iyisi</button>
+                <button id="line-back" class="plain" aria-label="Hatta geri">◀</button>
+                <button id="line-next" class="plain" aria-label="Hatta ileri">▶</button>
+                <button id="resume-review" class="strong"></button>
+                <button id="next-move" class="strong"></button>
+            </div>
             <div id="graph-box">
-                <svg id="graph" preserveAspectRatio="none" aria-hidden="true"></svg>
+                <svg id="graph" class="graph" preserveAspectRatio="none" aria-hidden="true"></svg>
                 <input id="graph-ply" type="range" min="0" aria-label="Oyun grafiği, hamle seç">
             </div>
-            <button id="next-mistake" class="plain">Sonraki hatam</button>
         </section>
         <div id="tools">
             <button id="undo"><svg aria-hidden="true"><use href="#undo-icon"/></svg>Geri al</button>
@@ -140,14 +153,17 @@
         <h2 id="result-title"></h2>
         <p id="result-reason"></p>
         <p id="result-progress"></p>
+        <svg id="result-graph" class="graph" preserveAspectRatio="none" aria-hidden="true"></svg>
         <table id="result-table">
             <thead><tr><td></td><th scope="col">Sen</th><th scope="col" id="result-opponent"></th></tr></thead>
             <tbody id="result-rows"></tbody>
         </table>
-        <button id="result-again" class="strong">Tekrar oyna</button>
-        <div class="row">
-            <button id="result-review" class="plain">Analiz et</button>
-            <button id="result-new" class="plain">Yeni oyun</button>
+        <div id="result-actions">
+            <button id="result-review" class="strong">İncelemeye başla</button>
+            <div class="row">
+                <button id="result-again" class="plain">Tekrar oyna</button>
+                <button id="result-new" class="plain">Yeni oyun</button>
+            </div>
         </div>
     </dialog>
     <dialog id="waiting" aria-labelledby="waiting-title">

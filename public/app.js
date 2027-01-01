@@ -2,22 +2,32 @@ import { Chess } from "./vendor/chess.js";
 import { createEngine } from "./engine.js";
 import { connect, createGame, playerToken } from "./online.js";
 import { playSound } from "./sound.js";
-import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, material, moveLabel, parseGame, scoreText, towards, undoCount, winPercent } from "./logic.js";
+import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, material, moveLabel, nextKeyPly, parseGame, scoreText, towards, undoCount, winPercent } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const PIECES = { p: "piyon", n: "at", b: "fil", r: "kale", q: "vezir", k: "şah" };
 const COLORS = { w: "beyaz", b: "siyah" };
 // Label -> icon in index.html and colour in style.css.
 const ICONS = {
+    "Muhteşem (!!)": "brilliant",
+    "Harika (!)": "great",
     "En iyi": "best",
     "Çok iyi": "excellent",
     "İyi": "good",
     "Kitap": "book",
     "Kusurlu (?!)": "inaccuracy",
     "Hata (?)": "mistake",
+    "Kaçan fırsat": "miss",
     "Büyük hata (??)": "blunder",
 };
-const BAD = ["Kusurlu (?!)", "Hata (?)", "Büyük hata (??)"];
+const BAD = ["Kusurlu (?!)", "Hata (?)", "Kaçan fırsat", "Büyük hata (??)"];
+const RARE = ["Muhteşem (!!)", "Harika (!)"]; // in the result table only when somebody played one
+// "Nf3 en iyi hamle"
+const PHRASES = {
+    "Muhteşem (!!)": "muhteşem hamle", "Harika (!)": "harika hamle", "En iyi": "en iyi hamle", "Çok iyi": "çok iyi hamle",
+    "İyi": "iyi hamle", "Kitap": "kitap hamlesi", "Kusurlu (?!)": "kusurlu hamle", "Hata (?)": "hata",
+    "Kaçan fırsat": "fırsatı kaçırdı", "Büyük hata (??)": "büyük hata",
+};
 const REASONS = {
     mate: "Mat", stalemate: "Pat", repetition: "Tekrar", material: "Yetersiz taş", fifty: "50 hamle",
     time: "Süre bitti", resign: "Terk", left: "Rakip ayrıldı", agreed: "Anlaşma", aborted: "Hamle yapılmadı",
@@ -44,6 +54,9 @@ const settings = { board: BOARDS[0], theme: "", volume: .8, badges: true, target
 let evals = {}; // FEN -> { score, best }. Keyed by position, so a late result is never wrong.
 let mainLine = null; // { pgn, ply }: the game as it was before the user played on from an old position, and where that was
 let view = null; // ply being looked at, null = the live position
+// In a review, a line shown instead of the game: { fens, moves, at, score, best, explaining }.
+let variation = null;
+let walk = null; // timer while "İleri" plays its way to the next key move
 let selected = null;
 let hint = 0; // 1 shows the piece to move, 2 also its target
 let drag = null; // { square, img, x, y, moved }
@@ -95,6 +108,7 @@ function shownGame(){
 
 // Against the bot, an old position can be played on from too.
 function canMove(){
+    if(variation) return false;
     if(view !== null) return !online && fens[view].split(" ")[1] === color;
     return game.turn() === color && !game.isGameOver() && !result() && (!online || !!online.started);
 }
@@ -134,7 +148,8 @@ function restore(){
         ({ color, level } = saved);
         mainLine = saved.mainLine?.pgn ? saved.mainLine : null;
         showEval = saved.showEval === true;
-        evals = saved.evals ?? {};
+        // Saves from before the second choice and the line were kept are evaluated again.
+        evals = Object.fromEntries(Object.entries(saved.evals ?? {}).filter(([, value]) => value.line));
     }catch{
         // Unreadable save: start a new game.
     }
@@ -154,7 +169,8 @@ function hasSavedGame(){
 
 // Call after every change to the game.
 function changed(){
-    view = selected = null;
+    clearTimeout(walk);
+    view = selected = variation = null;
     hint = 0;
     drawings.clear();
     $("message").textContent = "";
@@ -269,10 +285,11 @@ function takeBack(){
 }
 
 function look(ply, animate = true){
+    clearTimeout(walk); // going anywhere else stops "İleri"
     if(drag) endDrag(); // the piece belongs to the position that goes away
     const old = shownPly();
     view = ply >= moves.length ? null : Math.max(0, ply);
-    selected = null;
+    selected = variation = null;
     hint = 0;
     drawings.clear();
     render();
@@ -457,9 +474,9 @@ function labelAt(i){
     const before = evals[fens[i]];
     const after = scoreAt(i + 1);
     if(!moves[i] || !before || !after) return undefined;
-    const label = isForced(fens[i]) ? "" : moveLabel(moves[i], before, after);
+    const label = isForced(fens[i]) ? "" : moveLabel(moves[i], before, after, i ? { move: moves[i - 1], score: evals[fens[i - 1]]?.score } : undefined);
     // Even named openings contain blunders, those keep their mark.
-    return i < bookMoves && label !== "Hata (?)" && label !== "Büyük hata (??)" ? "Kitap" : label;
+    return i < bookMoves && label !== "Hata (?)" && label !== "Büyük hata (??)" && label !== "Kaçan fırsat" ? "Kitap" : label;
 }
 
 // Fills a <b> with the icon of a label, or empties it.
@@ -484,11 +501,11 @@ function badges(shown){
 
 function renderBoard(){
     const ply = shownPly();
-    const shown = new Chess(fens[ply]);
-    const last = moves[ply - 1];
+    const shown = new Chess(variation ? variation.fens[variation.at] : fens[ply]);
+    const last = variation ? variation.moves[variation.at - 1] ?? moves[ply - 1] : moves[ply - 1];
     const targets = selected ? shown.moves({ verbose: true, square: selected }).map(move => move.to) : [];
     const hinted = hintSquares();
-    const labels = badges(shown);
+    const labels = variation ? variation.best && variation.at === 1 ? { [last.to]: "En iyi" } : {} : badges(shown);
 
     // The buttons stay and only their contents change, so a render can't break a drag or lose focus.
     [...$("board").children].forEach((button, i) => {
@@ -567,7 +584,9 @@ function renderResult(){
     $("result-progress").hidden = done === moves.length;
     $("result-progress").textContent = failedEngines.size ? "Motor yüklenemedi, hamleler incelenemedi." : `Hamleler inceleniyor… ${done}/${moves.length}`;
     $("result-table").hidden = done < moves.length || !moves.length;
+    $("result-graph").toggleAttribute("hidden", $("result-table").hidden);
     if($("result-table").hidden) return;
+    drawGraph($("result-graph"));
     const addRow = (head, cells) => {
         const row = document.createElement("tr");
         const th = document.createElement("th");
@@ -583,6 +602,7 @@ function renderResult(){
         return value === null ? "-" : `%${Math.round(value)}`;
     }));
     for(const label of Object.keys(ICONS)){
+        if(RARE.includes(label) && !labels.includes(label)) continue;
         const b = document.createElement("b");
         setBadge(b, label);
         addRow([b, label.replace(/ \(.*/, "")], sides.map(side => {
@@ -621,59 +641,157 @@ function figurines(san){
 // In a review, an arrow shows what should have been played instead of the mistake on the board.
 function betterMove(){
     const i = shownPly() - 1;
-    if(!showEval || !result() || !BAD.includes(labelAt(i))) return [];
+    if(variation || !showEval || !result() || !BAD.includes(labelAt(i))) return [];
     const best = evals[fens[i]].best;
     return [best.slice(0, 2), best.slice(2, 4)];
 }
 
-function commentText(){
+// What the comment box says: { label, title, text, score }.
+function comment(){
+    if(variation) return lineComment();
     const i = shownPly() - 1;
-    if(i < 0) return result() ? "Grafiğe ya da bir hamleye dokun." : "";
+    if(i < 0) return { title: result() ? "Başlangıç konumu" : "", text: result() ? "İleri ile hamle hamle incele." : "" };
     const label = labelAt(i);
     const san = figurines(moves[i].san);
-    if(label === undefined) return failedEngines.size ? "Motor yüklenemedi." : `${san}: hesaplanıyor…`;
-    if(!label) return isForced(fens[i]) ? `${san}: tek hamle.` : san;
-    const name = label.replace(/ \(.*/, "").toLocaleLowerCase("tr");
-    const text = [BAD.includes(label) ? `${san}: ${name}, kazanma şansı ${chanceText(i, i)} → ${chanceText(i, i + 1)}.` : `${san}: ${name}.`];
+    const score = scoreAt(i + 1);
+    if(label === undefined) return { title: san, text: failedEngines.size ? "Motor yüklenemedi." : "Hesaplanıyor…" };
+    if(!label) return { title: san, text: isForced(fens[i]) ? "Tek hamle." : "", score };
+    const mine = moves[i].color === color;
     const best = evals[fens[i]].best;
-    if(label !== "En iyi" && label !== "Kitap" && best !== moves[i].lan) text.push(`En iyisi ${sanOf(fens[i], best)}.`);
-    // Only after the game, or it would be a hint.
+    const text = [];
+    const chance = `${mine ? "Kazanma şansın" : "Rakibin kazanma şansı"} ${chanceText(i, scoreAt(i))} → ${chanceText(i, score)}.`;
+    if(label === "Muhteşem (!!)") text.push(mine ? "Taş feda ettin ve konumun sağlam." : "Rakip taş feda etti ve konumu sağlam.");
+    if(label === "Harika (!)") text.push(`Tek iyi hamle: ikinci seçenekte kazanma şansı ${chanceText(i, evals[fens[i]].second)} olurdu.`);
+    if(label === "Kitap") text.push("Bilinen bir açılış hamlesi.");
+    if(label === "Kaçan fırsat") text.push(mine ? "Rakibin hatasından yararlanamadın." : "Rakip hatandan yararlanamadı.");
+    if(BAD.includes(label)){
+        text.push(chance);
+        // Only after the game, or it would be a hint.
+        const hung = result() && hangingPiece(moves[i]);
+        if(hung) text.push(`${PIECES[hung.type].replace(/^./, letter => letter.toLocaleUpperCase("tr"))} (${hung.square}) açıkta.`);
+    }
+    if(!["Muhteşem (!!)", "Harika (!)", "En iyi", "Kitap"].includes(label) && best !== moves[i].lan) text.push(`En iyisi ${sanOf(fens[i], best)}.`);
     const reply = evals[fens[i + 1]]?.best;
-    if(result() && BAD.includes(label) && reply && reply !== "(none)") text.push(moves[i].color === color ? `Rakip ${sanOf(fens[i + 1], reply)} oynar.` : `Sen ${sanOf(fens[i + 1], reply)} oynayabilirsin.`);
-    return text.join(" ");
+    if(result() && BAD.includes(label) && reply && reply !== "(none)") text.push(mine ? `Rakip ${sanOf(fens[i + 1], reply)} oynar.` : `Sen ${sanOf(fens[i + 1], reply)} oynayabilirsin.`);
+    const last = label === "Kitap" && i + 1 === bookMoves && bookMoves < moves.length;
+    return { label, title: `${san} ${last ? "son " : ""}${PHRASES[label]}`, text: text.join(" "), score };
 }
 
-// Winning chance at a ply, for the player of moves[i].
-function chanceText(i, ply){
-    const white = winPercent(scoreAt(ply));
+// Winning chance of the player of moves[i] under a score.
+function chanceText(i, score){
+    const white = winPercent(score);
     return `%${Math.round(moves[i].color === "w" ? white : 100 - white)}`;
+}
+
+function lineComment(){
+    const { at, best, explaining, score } = variation;
+    const san = figurines(variation.moves[explaining ? at - 1 : 0]?.san ?? "Başlangıç");
+    if(!explaining) return { label: "En iyi", title: `${san} en iyi hamle`, text: "Motorun burada oynayacağı hamle.", score };
+    const position = new Chess(variation.fens[at]);
+    const swing = material(position) - material(new Chess(variation.fens[0]));
+    const balance = position.isCheckmate() ? "Mat." : swing ? `Şu ana kadar ${swing > 0 ? "beyaz" : "siyah"} ${Math.abs(swing)} puan kazandı.` : "Taş dengesi aynı.";
+    return { title: `Açıklama: ${san}`, text: `${at}/${variation.moves.length}. ${balance}`, score };
+}
+
+// A line of engine moves from a position, as far as they are legal.
+function playLine(fen, lans){
+    const position = new Chess(fen);
+    const line = { fens: [fen], moves: [] };
+    for(const lan of lans){
+        try{
+            line.moves.push(position.move(lan));
+        }catch{
+            break;
+        }
+        line.fens.push(position.fen());
+    }
+    return line;
+}
+
+// The engine's move instead of the one played (best), or a few moves further (explaining).
+// Plays the moves one after the other up to a ply, so nothing is jumped over.
+function walkTo(target){
+    look(shownPly() + 1);
+    sound(moves[shownPly() - 1]);
+    if(shownPly() < target) walk = setTimeout(walkTo, 250, target);
+}
+
+function showLine(explaining){
+    clearTimeout(walk);
+    const i = shownPly() - 1;
+    const best = variation?.best ?? false;
+    const fromBest = best || !explaining;
+    const lans = fromBest ? evals[fens[i]].line.slice(0, explaining ? undefined : 1) : [moves[i].lan, ...evals[fens[i + 1]]?.line ?? []].slice(0, 6);
+    const score = fromBest ? evals[fens[i]].score : scoreAt(i + 1);
+    variation = { ...playLine(fens[i], lans), at: 1, score, best: fromBest, explaining };
+    selected = null;
+    hint = 0;
+    drawings.clear();
+    render();
+    sound(variation.moves[0]);
+    slide(variation.moves[0]);
+}
+
+function stepLine(by){
+    const old = variation.at;
+    variation.at = Math.max(0, Math.min(variation.moves.length, old + by));
+    if(variation.at === old) return;
+    render();
+    const move = variation.moves[Math.max(old, variation.at) - 1];
+    if(by > 0) sound(move);
+    slide(move, by < 0);
+}
+
+function sound(move){
+    playSound(move.captured ? "capture" : "move", settings.volume);
 }
 
 function mistakes(){
     return moves.flatMap((move, i) => move.color === color && BAD.includes(labelAt(i)) ? [i + 1] : []);
 }
 
-function renderReview(){
-    $("review").hidden = !showEval;
-    if(!showEval) return;
-    const over = !!result();
-    $("comment").textContent = commentText();
-    $("graph-box").hidden = $("next-mistake").hidden = !over || !moves.length;
-    if($("graph-box").hidden) return;
-    const ply = shownPly();
+// Winning chances over the game, with a dot on the moves worth a look. ply draws the line of the current one.
+function drawGraph(svg, ply){
     const white = chances();
     const y = value => (100 - (value ?? 50)).toFixed(1);
     const points = white.map((value, i) => `${i},${y(value)}`);
-    const dots = moves.map((move, i) => BAD.includes(labelAt(i)) ? `<path class="dot-${ICONS[labelAt(i)]}" d="M${i + 1} ${y(white[i + 1])}h0"/>` : "");
-    $("graph").setAttribute("viewBox", `0 0 ${moves.length} 100`);
-    $("graph").innerHTML = `<polygon points="0,100 ${points.join(" ")} ${moves.length},100"/><path class="middle" d="M0 50H${moves.length}"/><path class="now" d="M${ply} 0V100"/>${dots.join("")}`;
+    const dots = moves.map((move, i) => [...RARE, ...BAD].includes(labelAt(i)) ? `<path class="dot-${ICONS[labelAt(i)]}" d="M${i + 1} ${y(white[i + 1])}h0"/>` : "");
+    const now = ply === undefined ? "" : `<path class="now" d="M${ply} 0V100"/>`;
+    svg.setAttribute("viewBox", `0 0 ${moves.length} 100`);
+    svg.innerHTML = `<polygon points="0,100 ${points.join(" ")} ${moves.length},100"/><path class="middle" d="M0 50H${moves.length}"/>${now}${dots.join("")}`;
+}
+
+function renderReview(){
+    $("review").hidden = !showEval;
+    if(!showEval) return;
+    const { label, title, text, score } = comment();
+    setBadge($("comment-badge"), label);
+    $("comment-title").textContent = title;
+    $("comment-text").textContent = text;
+    $("comment-score").hidden = !score || !title;
+    if(score) $("comment-score").textContent = scoreText(score);
+    const over = !!result() && !!moves.length;
+    $("graph-box").hidden = $("review-buttons").hidden = !over;
+    if(!over) return;
+    const ply = shownPly();
+    const played = moves[ply - 1];
+    const known = !!played && labelAt(ply - 1) !== undefined;
+    const explaining = !!variation?.explaining;
+    $("explain").hidden = explaining || !known;
+    $("show-best").hidden = !!variation || !known || ["En iyi", "Harika (!)", "Muhteşem (!!)", "Kitap"].includes(labelAt(ply - 1)) || evals[fens[ply - 1]].best === played.lan;
+    $("line-back").hidden = $("line-next").hidden = !explaining;
+    $("resume-review").hidden = !variation;
+    $("resume-review").textContent = explaining ? "Anladım" : "Devam";
+    $("next-move").hidden = !!variation;
+    $("next-move").textContent = view === null ? "Özet" : "İleri";
+    if(explaining){
+        $("line-back").disabled = variation.at === 0;
+        $("line-next").disabled = variation.at === variation.moves.length;
+    }
+    drawGraph($("graph"), ply);
     $("graph-ply").max = moves.length;
     $("graph-ply").value = ply;
     $("graph-ply").setAttribute("aria-valuetext", ply ? $("comment").textContent : "Başlangıç");
-    const count = mistakes().length;
-    $("next-mistake").disabled = !count;
-    const done = moves.every((move, i) => labelAt(i) !== undefined);
-    $("next-mistake").textContent = count ? `Sonraki hatam (${count})` : done ? "Hatan yok" : failedEngines.size ? "Motor yüklenemedi" : "Hesaplanıyor…";
 }
 
 // --- online ---
@@ -848,6 +966,7 @@ function onlineStatus(){
 function statusText(){
     if(failedEngines.size && !isPlayingOnline()) return "Motor yüklenemedi, sayfayı yenile";
     if(online && !online.connected && !result()) return onlineStatus();
+    if(variation) return "Motorun hattı";
     if(view !== null && !hint) return canMove() ? "Buradan oyna" : "Eski konum";
     if(result() && view === null) return ending().join(" · ");
     if(online) return onlineStatus();
@@ -885,12 +1004,14 @@ function renderPanel(){
     document.title = isPlayingOnline() && online.started && game.turn() === color ? "Sıra sende · Satranç" : "Satranç";
     $("undo").disabled = view !== null || !undoCount(moves.length, game.turn(), color);
     $("hint").disabled = !canMove();
-    $("first").disabled = $("back").disabled = ply === 0;
-    $("last").disabled = $("forward").disabled = view === null;
+    $("first").disabled = !variation && ply === 0;
+    $("back").disabled = variation ? variation.at === 0 : ply === 0;
+    $("last").disabled = !variation && view === null;
+    $("forward").disabled = variation ? variation.at === variation.moves.length : view === null;
     $("bar").hidden = !showEval;
     $("bar").classList.toggle("flipped", color === "b");
     $("show-eval").ariaPressed = showEval;
-    renderScore(scoreAt(ply) ?? (live.fen === fens[ply] ? live.score : undefined));
+    renderScore(variation?.score ?? scoreAt(ply) ?? (live.fen === fens[ply] ? live.score : undefined));
     renderMoves();
 }
 
@@ -898,8 +1019,11 @@ function renderPanel(){
 function renderTools(){
     const playing = isPlayingOnline();
     const offered = playing && online.draw && online.draw !== color;
-    $("undo").hidden = $("hint").hidden = !!online;
-    $("show-eval").hidden = playing;
+    // A review has its own buttons, and the analysis is what it is about.
+    const reviewing = showEval && !!result() && moves.length > 0;
+    $("undo").hidden = $("hint").hidden = !!online || reviewing;
+    $("show-eval").hidden = playing || reviewing;
+    $("tools").hidden = !online && reviewing; // online, "Rövanş" stays
     // No way out of a normal game, but nobody may get stuck in one that can't go on.
     $("new").hidden = playing && online.connected && !!online.started && online.minutes > 0 && online.present[color === "w" ? "b" : "w"];
     if(!playing) $("claim").hidden = true;
@@ -945,6 +1069,7 @@ function renderMoves(){
         const label = showEval ? labelAt(i) : undefined;
         if(button.lastChild.title !== (label ?? "")) widened = true;
         button.title = label ?? "";
+        button.dataset.label = ICONS[label] ?? "";
         setBadge(button.lastChild, label);
         button.ariaCurrent = i + 1 === ply ? "true" : null;
     });
@@ -998,8 +1123,9 @@ $("undo").onclick = takeBack;
 $("hint").onclick = showHint;
 $("first").onclick = () => look(0);
 $("last").onclick = () => look(moves.length);
-$("back").onclick = () => look(shownPly() - 1);
-$("forward").onclick = () => look(shownPly() + 1);
+// While a line of the engine is shown, the arrows go through it.
+$("back").onclick = () => variation ? stepLine(-1) : look(shownPly() - 1);
+$("forward").onclick = () => variation ? stepLine(1) : look(shownPly() + 1);
 $("moves").onclick = event => {
     const button = event.target.closest("button");
     if(button) look(Number(button.dataset.ply));
@@ -1040,7 +1166,7 @@ for(const id of ["play", "graph-box"]){
 $("jump").onclick = () => view === null ? showResult() : look(moves.length);
 $("show-eval").onclick = () => {
     showEval = !showEval;
-    listPly = null;
+    listPly = variation = null;
     save();
     render();
 };
@@ -1083,11 +1209,17 @@ $("result-new").onclick = () => {
     $("result").close();
     $("new").click();
 };
-$("result-review").onclick = () => {
-    review(mistakes()[0] ?? moves.length);
-};
+$("result-review").onclick = () => review(1);
 $("graph-ply").oninput = event => look(Number(event.target.value));
-$("next-mistake").onclick = () => look(mistakes().find(ply => ply > shownPly()) ?? mistakes()[0]);
+$("next-move").onclick = () => view === null ? showResult() : walkTo(nextKeyPly(moves.map((move, i) => labelAt(i)), view, bookMoves));
+$("show-best").onclick = () => showLine(false);
+$("explain").onclick = () => showLine(true);
+$("line-back").onclick = () => stepLine(-1);
+$("line-next").onclick = () => stepLine(1);
+$("resume-review").onclick = () => {
+    variation = null;
+    render();
+};
 function askRematch(){
     online.connection.send({ type: "rematch" });
 }
