@@ -5,7 +5,7 @@ import { Chess } from "./public/vendor/chess.js";
 import { createEngine } from "./public/engine.js";
 import { readFileSync } from "node:fs";
 import { act, canMate, checkTime, clockOf, newRoom, readOptions, seatOf, stateFor } from "./server/rules.js";
-import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, material, moveLabel, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
+import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, isSacrifice, material, moveLabel, nextKeyPly, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
 
 test("scores are read from White's view", () => {
     assert.deepEqual(parseScore("info depth 3 score cp 34 nodes 9 pv e2e4", "w"), { cp: 34 });
@@ -109,7 +109,8 @@ test("real engine: analysis, queueing and every level", async () => {
         const engine = createEngine(worker);
         const mateIn1 = "6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1";
         const [mate, start] = await Promise.all([engine.analyse(mateIn1), engine.analyse(new Chess().fen())]);
-        assert.deepEqual(mate, { score: { mate: 1 }, best: "e1e8" });
+        assert.deepEqual([mate.score, mate.best, mate.line[0]], [{ mate: 1 }, "e1e8", "e1e8"]);
+        assert.ok(mate.second && mate.second.mate !== 1); // the second choice, for "Harika"
         assert.ok(Math.abs(start.score.cp) < 100);
         for(const level of Object.values(LEVELS)){
             const { best } = await engine.play(new Chess(), level);
@@ -128,6 +129,46 @@ test("real engine: analysis, queueing and every level", async () => {
     }finally{
         stockfish.terminate();
     }
+});
+
+const moveIn = (pgn, ply) => parseGame(pgn).history({ verbose: true })[ply - 1];
+const LEGAL = "1. e4 e5 2. Nf3 d6 3. Bc4 Bg4 4. Nc3 g6 5. Nxe5 Bxd1 6. Bxf7+ Ke7 7. Nd5#";
+
+test("sacrifices and hanging pieces", () => {
+    assert.equal(isSacrifice(moveIn(LEGAL, 9)), true); // the queen is left to be taken
+    assert.equal(isSacrifice(moveIn(LEGAL, 11)), false);
+    assert.equal(isSacrifice(moveIn("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6", 6)), false); // only a pawn's worth
+    assert.equal(isSacrifice(moveIn("1. e4 d5 2. exd5 Qxd5", 4)), false); // an even trade
+    assert.deepEqual(hangingPiece(moveIn("1. e4 e5 2. Nf3 Nc6 3. Ng5 Nf6 4. Nxf7", 7)), { square: "f7", type: "n", gain: 3 });
+    // A knight that was already hanging and stays there is a blunder to fix, not a sacrifice.
+    assert.equal(isSacrifice(moveIn("1. e4 d6 2. Nf3 e5 3. Ng5 Qxg5 4. a3", 7)), false);
+});
+
+test("brilliant, great and missed chances", () => {
+    const quiet = moveIn("1. e4 e5", 2);
+    const sac = moveIn(LEGAL, 9);
+    const level = { cp: 30 };
+    const before = (move, second, best = move.lan) => ({ score: level, best, second });
+    assert.equal(moveLabel(sac, before(sac, { cp: -50 }), level), "Muhteşem (!!)");
+    assert.equal(moveLabel(sac, before(sac, { cp: 2000 }), { cp: 2100 }), "En iyi"); // won anyway
+    assert.equal(moveLabel(quiet, before(quiet, { cp: 300 }), level), "Harika (!)"); // black's only move
+    assert.equal(moveLabel(quiet, before(quiet, { cp: 60 }), level), "En iyi");
+    assert.equal(moveLabel(quiet, before(quiet, undefined), level), "En iyi"); // only one move, or an old save
+    const taken = moveIn("1. e4 d5 2. exd5 Qxd5", 4);
+    const previous = { move: moveIn("1. e4 d5 2. exd5", 3), score: level };
+    assert.equal(moveLabel(taken, before(taken, { cp: 900 }), level, previous), "En iyi"); // taking back is easy
+    // White had just blundered to -4 for black, who lets it slip back to level.
+    const gift = { move: moveIn("1. e4", 1), score: { cp: 0 } };
+    assert.equal(moveLabel(quiet, { score: { cp: -400 }, best: "a7a6" }, { cp: 0 }, gift), "Kaçan fırsat");
+    assert.equal(moveLabel(quiet, { score: { cp: -400 }, best: "a7a6" }, { cp: 500 }, gift), "Büyük hata (??)");
+});
+
+test("İleri stops only at the moves worth a look", () => {
+    const labels = ["Kitap", "Kitap", "En iyi", "Büyük hata (??)", "Harika (!)", "İyi", "Kusurlu (?!)", ""];
+    const stops = [];
+    for(let ply = 1; ply < labels.length;) stops.push(ply = nextKeyPly(labels, ply, 2));
+    assert.deepEqual(stops, [2, 4, 5, 7, 8]);
+    assert.equal(nextKeyPly(["En iyi", undefined, ""], 1, 0), 2); // still being analysed
 });
 
 test("arrows", () => {

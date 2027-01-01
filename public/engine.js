@@ -27,21 +27,26 @@ export function createEngine(worker, setFailed = () => {}){
     worker.postMessage("uci"); // always answered, so the timer is only about loading
 
     // Resolves to null when cleared: a stopped search is too shallow to keep.
-    function run({ position, turn, skill, go, fresh, onScore }, wanted){
+    function run({ position, turn, skill, go, fresh, onScore, lines = 1 }, wanted){
         if(!wanted()) return null;
         return new Promise(resolve => {
             let score = null;
+            let second = null;
+            let line = [];
             onLine = data => {
                 const newScore = parseScore(data, turn);
-                if(newScore){
+                if(newScore && / multipv 2 /.test(data)) second = newScore;
+                else if(newScore){
+                    line = data.split(" pv ")[1]?.split(" ").slice(0, 6) ?? line;
                     score = newScore;
                     const depth = Number(/ depth (\d+)/.exec(data)[1]);
                     if(wanted() && (depth >= LIVE_DEPTH || score.mate !== undefined)) onScore?.(score);
                 }
-                if(data.startsWith("bestmove")) resolve(wanted() ? { score, best: data.split(" ")[1] } : null);
+                if(data.startsWith("bestmove")) resolve(wanted() ? { score, best: data.split(" ")[1], second, line } : null);
             };
             if(fresh) worker.postMessage("ucinewgame");
             worker.postMessage(`setoption name Skill Level value ${skill}`);
+            worker.postMessage(`setoption name MultiPV value ${lines}`);
             worker.postMessage(`position fen ${position}`);
             worker.postMessage(`go ${go}`);
         });
@@ -58,7 +63,7 @@ export function createEngine(worker, setFailed = () => {}){
             worker.postMessage("stop");
         },
         // onScore gets the scores on the way, the promise the final one. movetime is for slow phones.
-        analyse: (fen, onScore) => search({ position: fen, turn: fen.split(" ")[1], skill: 20, go: "depth 14 movetime 3000", onScore }),
+        analyse: (fen, onScore) => search({ position: fen, turn: fen.split(" ")[1], skill: 20, go: "depth 14 movetime 3000", lines: 2, onScore }),
         // fresh: hash left over from deeper searches would make a weak bot stronger.
         // The bot gets all moves, not just the position, so it knows about repetitions.
         play: (game, { skill, depth }) => search({ position: movesFromStart(game), turn: game.turn(), skill, go: `depth ${depth} movetime 1500`, fresh: true }),

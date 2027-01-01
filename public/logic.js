@@ -95,9 +95,79 @@ function mateLabel(decided){
     return "Büyük hata (??)";
 }
 
-// before.best is the engine's choice in the position the move was played from.
+// Pawns the side to move wins by starting to capture on a square, 0 if it had better not.
+export function exchange(position, square){
+    if(!position.isAttacked(square, position.turn())) return 0; // cheap, and most pieces aren't
+    const takes = position.moves({ verbose: true }).filter(move => move.to === square);
+    if(!takes.length) return 0; // pinned
+    const cheapest = takes.reduce((a, b) => (VALUES[b.piece] || 100) < (VALUES[a.piece] || 100) ? b : a);
+    position.move(cheapest);
+    const gain = VALUES[cheapest.captured] - exchange(position, square);
+    position.undo();
+    return Math.max(0, gain);
+}
+
+// The piece (not a pawn) that the opponent can win after the move: { square, type, gain }, or null.
+export function hangingPiece(move){
+    const position = new Chess(move.after);
+    let found = null;
+    for(const piece of position.board().flat()){
+        if(piece?.color !== move.color || piece.type === "p" || piece.type === "k") continue;
+        const gain = exchange(position, piece.square);
+        if(gain > (found?.gain ?? 0)) found = { square: piece.square, type: piece.type, gain };
+    }
+    return found;
+}
+
+const sacrifices = new Map(); // asked for on every redraw
+
+// Gives up at least two pawns' worth more than the move takes: a piece for a pawn, a rook for a bishop.
+export function isSacrifice(move){
+    const key = move.before + move.lan;
+    if(!sacrifices.has(key)) sacrifices.set(key, givesUp(move));
+    return sacrifices.get(key);
+}
+
+function givesUp(move){
+    const hung = hangingPiece(move);
+    if(!hung || hung.gain - (VALUES[move.captured] ?? 0) < 2) return false;
+    if(hung.square === move.to) return true;
+    // Already hanging before and left there: an old problem, not a sacrifice.
+    const fields = move.before.split(" ").with(1, move.color === "w" ? "b" : "w").with(3, "-");
+    const passed = new Chess(fields.join(" "), { skipValidation: true });
+    return exchange(passed, hung.square) === 0;
+}
+
+// before: { score, best, second } of the position the move was played from; second is the score of the
+// engine's second choice. previous: { move, score }, the opponent's move and the score before it.
 // "" means nothing worth saying.
-export function moveLabel(move, before, after){
+export function moveLabel(move, before, after, previous){
+    const sign = move.color === "w" ? 1 : -1;
+    const chance = score => sign > 0 ? winPercent(score) : 100 - winPercent(score);
+    const { second } = before;
+    const top = move.lan === before.best;
+    // A sound sacrifice, in a game that wasn't won anyway.
+    if(second && chance(after) >= 45 && chance(second) < 97 && (top || chance(before.score) - chance(after) < 2) && isSacrifice(move)) return "Muhteşem (!!)";
+    const recapture = previous?.move.captured && previous.move.to === move.to;
+    // The only move that holds: anything else would have been a mistake. Taking back isn't hard to find.
+    if(top && second && !recapture && !after.over && chance(before.score) - chance(second) >= 10) return "Harika (!)";
+    const label = judge(move, before, after);
+    // The opponent had just given something away; it is gone again, but nothing more.
+    if((label === "Hata (?)" || label === "Büyük hata (??)") && previous?.score
+        && chance(before.score) - chance(previous.score) >= 10 && chance(after) >= chance(previous.score) - 5) return "Kaçan fırsat";
+    return label;
+}
+
+const KEY_LABELS = ["Muhteşem (!!)", "Harika (!)", "Kusurlu (?!)", "Hata (?)", "Kaçan fırsat", "Büyük hata (??)"];
+
+// Where "İleri" stops in a review, after the ply shown: at the end of the book, at a move worth a look,
+// or at the last one. A move without a label yet isn't skipped. labels[i] belongs to ply i + 1.
+export function nextKeyPly(labels, ply, bookMoves){
+    const found = labels.findIndex((label, i) => i >= ply && (i + 1 === bookMoves || label === undefined || KEY_LABELS.includes(label)));
+    return found < 0 ? labels.length : found + 1;
+}
+
+function judge(move, before, after){
     const mated = after.over && after.over !== "1/2-1/2"; // several moves can give mate
     if(mated || move.lan === before.best) return "En iyi";
     const sign = move.color === "w" ? 1 : -1;
