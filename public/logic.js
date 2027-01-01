@@ -29,6 +29,14 @@ export function finalScore(game){
     return { over: game.turn() === "w" ? "0-1" : "1-0" };
 }
 
+// How the game ended on the board: { winner, reason }, or null while it goes on.
+export function boardResult(game){
+    if(!game.isGameOver()) return null;
+    if(game.isCheckmate()) return { winner: game.turn() === "w" ? "b" : "w", reason: "mate" };
+    const reason = game.isStalemate() ? "stalemate" : game.isInsufficientMaterial() ? "material" : game.isThreefoldRepetition() ? "repetition" : "fifty";
+    return { winner: null, reason };
+}
+
 // White's winning chance, 0-100 (Lichess formula).
 export function winPercent(score){
     if(score.over) return { "1-0": 100, "0-1": 0, "1/2-1/2": 50 }[score.over];
@@ -110,6 +118,28 @@ export function moveLabel(move, before, after){
     return drop >= 2 ? "İyi" : "Çok iyi";
 }
 
+// How well color played, 0-100, from White's winning chances in every position.
+// Lichess's formula per move and its mean of means, without its extra weight for sharp positions.
+export function accuracy(chances, color, firstTurn = "w"){
+    const sign = color === "w" ? 1 : -1;
+    const moves = [];
+    for(let i = color === firstTurn ? 0 : 1; i + 1 < chances.length; i += 2){
+        const drop = Math.max(0, sign * (chances[i] - chances[i + 1]));
+        moves.push(Math.max(1, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 2.1669)));
+    }
+    if(!moves.length) return null;
+    const mean = moves.reduce((sum, value) => sum + value, 0) / moves.length;
+    const harmonic = moves.length / moves.reduce((sum, value) => sum + 1 / value, 0);
+    return (mean + harmonic) / 2;
+}
+
+// 4:05, and tenths in the last ten seconds.
+export function clockText(ms){
+    if(ms < 10000) return `0:0${(Math.floor(ms / 100) / 10).toFixed(1)}`;
+    const seconds = Math.floor(ms / 1000);
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 // Plies to undo so that it is color's turn again; 0 = nothing to take back.
 export function undoCount(plies, turn, color){
     const count = turn === color ? 2 : 1;
@@ -124,19 +154,18 @@ export function material(position){
 }
 
 // PGN with names, date and result. Names from a pasted PGN are kept.
-export function exportPgn(game, color, level, date = new Date()){
+export function exportPgn(game, color, opponent, result, date = new Date()){
     const copy = new Chess();
     copy.loadPgn(game.pgn());
-    const bot = `Stockfish 19 (seviye ${level})`;
     const values = {
-        White: color === "w" ? "Oyuncu" : bot,
-        Black: color === "w" ? bot : "Oyuncu",
+        White: color === "w" ? "Oyuncu" : opponent,
+        Black: color === "w" ? opponent : "Oyuncu",
         Date: date.toLocaleDateString("en-CA").replaceAll("-", "."),
     };
     for(const [name, value] of Object.entries(values)){
         if(/^[?.]*$/.test(copy.getHeaders()[name] ?? "")) copy.setHeader(name, value);
     }
-    copy.setHeader("Result", game.isGameOver() ? finalScore(game).over : "*");
+    copy.setHeader("Result", !result || result.reason === "aborted" ? "*" : { w: "1-0", b: "0-1" }[result.winner] ?? "1/2-1/2");
     return copy.pgn();
 }
 

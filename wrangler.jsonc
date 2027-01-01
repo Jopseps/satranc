@@ -1,9 +1,14 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "satranc-jopseps-com",
+	"main": "server/worker.js",
 	"compatibility_date": "2026-12-16",
 	"workers_dev": false,
 	"preview_urls": false,
 	"routes": [{ "pattern": "satranc.jopseps.com", "custom_domain": true }],
-	"assets": { "directory": "./public" }
+	"assets": { "directory": "./public", "run_worker_first": ["/api/*"] },
+	"durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+	// New games per minute from one address.
+	"ratelimits": [{ "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }]
 }

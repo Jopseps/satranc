@@ -4,7 +4,8 @@ import { createRequire } from "node:module";
 import { Chess } from "./public/vendor/chess.js";
 import { createEngine } from "./public/engine.js";
 import { readFileSync } from "node:fs";
-import { LEVELS, arrowPoints, bookLength, exportPgn, finalScore, material, moveLabel, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
+import { act, canMate, checkTime, clockOf, newRoom, readOptions, seatOf, stateFor } from "./server/rules.js";
+import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, material, moveLabel, parseGame, parseScore, scoreText, undoCount, winPercent } from "./public/logic.js";
 
 test("scores are read from White's view", () => {
     assert.deepEqual(parseScore("info depth 3 score cp 34 nodes 9 pv e2e4", "w"), { cp: 34 });
@@ -81,12 +82,12 @@ test("final scores", () => {
 test("material and PGN export", () => {
     assert.equal(material(new Chess()), 0);
     assert.equal(material(new Chess("4k3/8/8/8/8/8/4P3/4K2q w - - 0 1")), -8);
-    const pgn = exportPgn(parseGame("1. f3 e5 2. g4 Qh4#"), "b", 3, new Date(2026, 11, 31));
+    const pgn = exportPgn(parseGame("1. f3 e5 2. g4 Qh4#"), "b", "Stockfish 19 (seviye 3)", { winner: "b", reason: "mate" }, new Date(2026, 11, 31));
     assert.match(pgn, /\[White "Stockfish 19 \(seviye 3\)"\]/);
     assert.match(pgn, /\[Black "Oyuncu"\]/);
     assert.match(pgn, /\[Date "2026.12.31"\]/);
     assert.match(pgn, /\[Result "0-1"\][^]*Qh4# 0-1$/);
-    assert.match(exportPgn(parseGame('[White "Ali"]\n\n1. e4 *'), "w", 3), /\[White "Ali"\]/);
+    assert.match(exportPgn(parseGame('[White "Ali"]\n\n1. e4 *'), "w", "Rakip", null), /\[White "Ali"\]/);
 });
 
 test("an engine that never starts is reported, a slow one recovers", t => {
@@ -149,4 +150,105 @@ test("opening book", () => {
     assert.equal(known("1. Nf3 Nc6 2. e4 e5 3. Bb5 a6"), 6); // another move order
     assert.equal(known("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bf1 h5 5. a3"), 6);
     assert.equal(bookLength(["7k/R7/1R6/8/8/8/8/K7 w - - 0 1"], book), 0);
+});
+
+test("accuracy and clock text", () => {
+    assert.equal(accuracy([50, 50, 50], "w"), 100);
+    assert.equal(accuracy([50], "b"), null);
+    assert.ok(accuracy([50, 20, 20], "w") < 40); // threw the game away
+    assert.equal(accuracy([50, 20, 20], "b"), 100);
+    assert.equal(accuracy([50, 80], "b", "b") < 40, true); // a game that starts with black
+    assert.deepEqual([600000, 65999, 10000, 9950, 0].map(clockText), ["10:00", "1:05", "0:10", "0:09.9", "0:00.0"]);
+});
+
+test("how a game ends on the board", () => {
+    const result = fen => boardResult(new Chess(fen));
+    assert.equal(result(undefined), null);
+    assert.deepEqual(boardResult(parseGame("1. f3 e5 2. g4 Qh4#")), { winner: "b", reason: "mate" });
+    assert.equal(result("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1").reason, "stalemate");
+    assert.equal(result("7k/8/6K1/8/8/8/8/8 b - - 0 1").reason, "material");
+    assert.equal(result("7k/8/6K1/8/8/8/8/R7 b - - 100 90").reason, "fifty");
+    assert.equal(boardResult(parseGame("1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8")).reason, "repetition");
+});
+
+function startRoom(minutes = 1, increment = 2){
+    const room = newRoom({ minutes, increment, color: "w" }, "W");
+    room.seats.b = "B";
+    const play = (lan, now = 0) => act(room, room.moves.length % 2 ? "b" : "w", { type: "move", ply: room.moves.length, from: lan.slice(0, 2), to: lan.slice(2, 4), promotion: lan[4] }, now);
+    return { room, play };
+}
+
+test("online: only legal moves of the right player count", () => {
+    const { room, play } = startRoom();
+    const move = { type: "move", ply: 0, from: "e2", to: "e4" };
+    assert.equal(act(room, "b", move, 0), false); // not black's turn
+    assert.equal(act(room, "w", { ...move, to: "e5" }, 0), false);
+    assert.equal(act(room, "w", { ...move, from: {}, to: null }, 0), false);
+    assert.equal(act(room, "w", move, 0), true);
+    assert.equal(act(room, "w", move, 0), false); // sent twice
+    assert.equal(play("e7e5"), true);
+    assert.deepEqual(room.moves, ["e2e4", "e7e5"]);
+    const alone = newRoom({ minutes: 1, increment: 0, color: "w" }, "W");
+    assert.equal(act(alone, "w", move, 0), false); // nobody to play against yet
+    assert.doesNotMatch(JSON.stringify(stateFor(room, "w", 0)), /seats/);
+});
+
+test("online: clocks", () => {
+    const { room, play } = startRoom();
+    play("e2e4", 0);
+    play("e7e5", 30000);
+    assert.equal(clockOf(room, "b", 30000), 60000); // not running before both have moved
+    play("g1f3", 40000);
+    assert.equal(clockOf(room, "w", 99000), 52000); // 60 - 10 + 2
+    assert.equal(clockOf(room, "b", 50000), 50000);
+    assert.equal(checkTime(room, 99999), false);
+    assert.equal(act(room, "b", { type: "move", ply: 3, from: "b8", to: "c6" }, 100000), true); // too late
+    assert.deepEqual(room.result, { winner: "w", reason: "time" });
+    assert.equal(room.moves.length, 3);
+
+    const untimed = startRoom(0, 0);
+    for(const move of ["e2e4", "e7e5", "g1f3"]) untimed.play(move, 0);
+    assert.equal(checkTime(untimed.room, 1e12), false);
+});
+
+test("online: a lone king can't win on time", () => {
+    const can = (pieces, color) => canMate(new Chess(`4k3/8/8/8/8/8/8/${pieces} w - - 0 1`), color);
+    assert.deepEqual([can("4K3", "w"), can("4KN2", "w"), can("4KB2", "w"), can("4KR2", "w"), can("3NKB2", "w"), can("4KR2", "b")], [false, false, false, true, true, false]);
+});
+
+test("online: mate, resigning, draws, rematch", () => {
+    let { room, play } = startRoom();
+    for(const move of ["f2f3", "e7e5", "g2g4", "d8h4"]) play(move);
+    assert.deepEqual(room.result, { winner: "b", reason: "mate" });
+    assert.equal(act(room, "w", { type: "resign" }, 0), false);
+    assert.equal(act(room, "w", { type: "rematch" }, 0), true);
+    assert.equal(act(room, "w", { type: "rematch" }, 0), false); // can't accept one's own
+    assert.equal(room.game, 1);
+    assert.equal(act(room, "b", { type: "rematch" }, 0), true);
+    assert.deepEqual([room.game, room.moves.length, room.result, seatOf(room, "W")], [2, 0, null, "b"]);
+
+    ({ room, play } = startRoom());
+    act(room, "b", { type: "resign" }, 0);
+    assert.deepEqual(room.result, { winner: null, reason: "aborted" }); // nothing played yet
+
+    ({ room, play } = startRoom());
+    play("e2e4");
+    play("e7e5");
+    assert.equal(act(room, "w", { type: "draw" }, 0), true);
+    assert.equal(act(room, "w", { type: "draw" }, 0), false);
+    assert.equal(act(room, "b", { type: "decline" }, 0), true);
+    assert.equal(act(room, "w", { type: "draw" }, 0), false); // once per position
+    play("g1f3");
+    assert.equal(act(room, "w", { type: "draw" }, 0), true);
+    play("b8c6");
+    assert.equal(room.draw, null); // played on
+    act(room, "b", { type: "draw" }, 0);
+    act(room, "w", { type: "draw" }, 0);
+    assert.deepEqual(room.result, { winner: null, reason: "agreed" });
+});
+
+test("online: options from a stranger's browser", () => {
+    const good = { minutes: 5, increment: 3, color: "random" };
+    assert.deepEqual(readOptions({ ...good, extra: 1 }), good);
+    for(const bad of [undefined, {}, { ...good, minutes: -1 }, { ...good, minutes: "5" }, { ...good, increment: 1e9 }, { ...good, color: "x" }]) assert.equal(readOptions(bad), null);
 });
