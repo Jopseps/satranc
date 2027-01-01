@@ -113,7 +113,11 @@ function canPremove(){
 }
 
 function playPremove(next){
-    if(next && canMove()) tryMove(next.from, next.to, false, "q"); // no time to ask: a queen
+    if(!next || !canMove()) return;
+    // The piece already stands on its target, so nothing glides; "q" because there is no time to ask.
+    tryMove(next.from, next.to, true, "q");
+    // Taking back on that square: the opponent's glide would now move our piece.
+    $("board").querySelector(`[data-square=${next.to}] img`).getAnimations().forEach(animation => animation.cancel());
 }
 
 // Against the bot, an old position can be played on from too.
