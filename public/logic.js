@@ -190,11 +190,12 @@ function judge(move, before, after){
 
 // How well color played, 0-100, from White's winning chances in every position.
 // Lichess's formula per move and its mean of means, without its extra weight for sharp positions.
-export function accuracy(chances, color, firstTurn = "w"){
+// free[i]: move i was the engine's own choice, so it loses nothing even if the next search sees further.
+export function accuracy(chances, color, firstTurn = "w", free = []){
     const sign = color === "w" ? 1 : -1;
     const moves = [];
     for(let i = color === firstTurn ? 0 : 1; i + 1 < chances.length; i += 2){
-        const drop = Math.max(0, sign * (chances[i] - chances[i + 1]));
+        const drop = free[i] ? 0 : Math.max(0, sign * (chances[i] - chances[i + 1]));
         moves.push(Math.max(1, Math.min(100, 103.1668 * Math.exp(-0.04354 * drop) - 2.1669)));
     }
     if(!moves.length) return null;

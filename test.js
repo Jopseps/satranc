@@ -339,3 +339,9 @@ test("online: options from a stranger's browser", () => {
     assert.deepEqual(readOptions({ ...good, extra: 1 }), good);
     for(const bad of [undefined, {}, { ...good, minutes: -1 }, { ...good, minutes: "5" }, { ...good, increment: 1e9 }, { ...good, color: "x" }]) assert.equal(readOptions(bad), null);
 });
+
+test("the engine's own choice costs no accuracy", () => {
+    // The next search saw further and called White's best move a drop.
+    assert.ok(accuracy([50, 40, 40], "w") < 80);
+    assert.ok(accuracy([50, 40, 40], "w", "w", [true]) > 99);
+});

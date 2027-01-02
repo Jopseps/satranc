@@ -62,8 +62,10 @@ export function createEngine(worker, setFailed = () => {}){
             generation++;
             worker.postMessage("stop");
         },
-        // onScore gets the scores on the way, the promise the final one. movetime is for slow phones.
-        analyse: (fen, onScore) => search({ position: fen, turn: fen.split(" ")[1], skill: 20, go: "depth 14 movetime 3000", lines: 2, onScore }),
+        // onScore gets the scores on the way, the promise the final one.
+        // A node count and an empty hash, not time or depth on a used one: the same position gets the same
+        // answer on every device and in any order, so the accuracy doesn't change from one review to the next.
+        analyse: (fen, onScore) => search({ position: fen, turn: fen.split(" ")[1], skill: 20, go: "nodes 120000", lines: 2, fresh: true, onScore }),
         // fresh: hash left over from deeper searches would make a weak bot stronger.
         // The bot gets all moves, not just the position, so it knows about repetitions.
         play: (game, { skill, depth }) => search({ position: movesFromStart(game), turn: game.turn(), skill, go: `depth ${depth} movetime 1500`, fresh: true }),

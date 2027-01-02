@@ -239,7 +239,7 @@ summary{ cursor: pointer; }
 
 /* Upright phones: like the chess apps. The board fills the width, the moves are one line, the buttons are at the thumb. */
 @media (max-width: 760px) and (max-aspect-ratio: 11/10){
-    :root{ --size: min(100vw, 100dvh - 216px); }
+    :root{ --size: min(100vw, 100svh - 216px); }
     main{
         grid-template: "bot bot bot bot bot" 44px "play play play play play" auto "you you you you you" 44px "back moves moves moves forward" 44px "review review review review review" auto "foot foot foot foot foot" 1fr "menu new tools tools tools" auto / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
         min-height: 100dvh; column-gap: 0; padding: 0; overflow-x: clip;
@@ -279,12 +279,15 @@ summary{ cursor: pointer; }
     #moves button{ white-space: nowrap; }
     #review{ border-width: 1px 0 0; padding: 6px 10px; }
     /* Comment, graph and "Sonraki hatam" always fit above the bottom bar. */
-    main:has(#graph-box:not([hidden])){ --size: min(100vw, 100dvh - 364px); }
+    /* A fixed height, so the room left for the board is known. A longer comment scrolls inside. */
+    #comment{ height: 5.7em; overflow-y: auto; }
+    main:has(#review:not([hidden])){ --size: min(100vw, 100svh - 300px); }
+    main:has(#graph-box:not([hidden])){ --size: min(100vw, 100svh - 392px); }
 
     #tools, #menu, #new{ position: sticky; bottom: 0; z-index: 5; margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; background: var(--surface); }
     #tools{ grid-area: tools; }
     #nav #menu{ grid-area: menu; background: var(--surface); border-top: 1px solid var(--border); }
-    #nav #menu, #new, #tools button{ padding: 9px 0 calc(9px + env(safe-area-inset-bottom)); font-size: 12px; font-weight: 400; }
+    #nav #menu, #new, #tools button{ padding: 9px 0; font-size: 12px; font-weight: 400; }
     #new{ color: inherit; }
     #new svg{ display: block; width: 22px; height: 22px; margin: 0 auto 2px; }
     #menu svg{ margin-bottom: 2px; }
@@ -296,5 +299,5 @@ summary{ cursor: pointer; }
 /* Short upright phones: the board stays usable, the graph is in the summary. */
 @media (max-width: 760px) and (max-aspect-ratio: 11/10) and (max-height: 700px){
     #graph-box{ display: none; }
-    main:has(#graph-box:not([hidden])){ --size: min(100vw, 100dvh - 328px); }
+    main:has(#graph-box:not([hidden])){ --size: min(100vw, 100svh - 350px); }
 }

@@ -51,7 +51,8 @@ let level = 3;
 let showEval = false;
 const BOARDS = ["gray", "brown", "green", "blue"];
 const settings = { board: BOARDS[0], theme: "", volume: .8, badges: true, targets: true, coordinates: true, animation: true, premove: true };
-let evals = {}; // FEN -> { score, best }. Keyed by position, so a late result is never wrong.
+let evals = {}; // FEN -> { score, best, second, line }. Keyed by position, so a late result is never wrong.
+const KEPT_EVALS = 2000; // about 400 KB of localStorage
 let mainLine = null; // { pgn, ply }: the game as it was before the user played on from an old position, and where that was
 let view = null; // ply being looked at, null = the live position
 // In a review, a line shown instead of the game: { fens, moves, at, score, best, explaining }.
@@ -65,18 +66,28 @@ let drawings = new Set(); // drawn with the right button: "e2e4" is an arrow, "e
 let drawing = null; // { from, to } while the right button is down
 // The game against a person: its id, the connection, and everything the server last said about it (see stateFor in server/rules.js).
 let online = null;
-let analysing = null; // FEN the analyst is working on
-const failedEngines = new Set();
 let live = {}; // { fen, score } of the analysis that is still running
 let listMoves = null; // moves and ply the move list was last drawn for
 let listPly = null;
 
-// Two engines, so evaluations don't wait for the bot to finish thinking.
-const [bot, analyst] = ["bot", "analyst"].map(name => createEngine(new Worker("/vendor/stockfish-19-lite-single.js"), failed => {
-    if(failed) failedEngines.add(name);
-    else failedEngines.delete(name);
+const newEngine = setFailed => createEngine(new Worker("/vendor/stockfish-19-lite-single.js"), setFailed);
+// Its own engine for the bot, so evaluations don't wait for it to finish thinking.
+let botFailed = false;
+const bot = newEngine(failed => {
+    botFailed = failed;
     renderPanel();
-}));
+});
+// Several analysts, so a game is reviewed several times faster. A core is left for the page and one for the bot.
+const analysts = Array.from({ length: Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 2)) }, () => {
+    const analyst = { fen: null, failed: false };
+    analyst.engine = newEngine(failed => {
+        analyst.failed = failed;
+        renderPanel();
+        evaluateAll(); // the others take over its position
+    });
+    return analyst;
+});
+const analysisFailed = () => analysts.every(analyst => analyst.failed);
 const BOT_DELAY = 500; // weak levels answer in 3 ms, on top of the user's own move and its label
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -140,14 +151,20 @@ function canMove(){
 
 function save(){
     if(online) return; // the server keeps it, and the game against the bot stays saved
-    const kept = {};
-    for(const fen of fens){
-        if(evals[fen]) kept[fen] = evals[fen];
-    }
     try{
-        localStorage.setItem("game", JSON.stringify({ pgn, mainLine, color, level, showEval, evals: kept }));
+        localStorage.setItem("game", JSON.stringify({ pgn, view, mainLine, color, level, showEval }));
     }catch{
         // Storage is full or blocked: the game still works, it just won't survive a reload.
+    }
+}
+
+// Apart from the game, so online games, new games and reloads don't lose what was already worked out.
+function saveEvals(){
+    for(const fen of Object.keys(evals).slice(0, -KEPT_EVALS)) delete evals[fen];
+    try{
+        localStorage.setItem("evals", JSON.stringify(evals));
+    }catch{
+        // Full or blocked: they are worked out again after a reload.
     }
 }
 
@@ -173,8 +190,7 @@ function restore(){
         ({ color, level } = saved);
         mainLine = saved.mainLine?.pgn ? saved.mainLine : null;
         showEval = saved.showEval === true;
-        // Saves from before the second choice and the line were kept are evaluated again.
-        evals = Object.fromEntries(Object.entries(saved.evals ?? {}).filter(([, value]) => value.line));
+        return saved.view; // the move that was being looked at
     }catch{
         // Unreadable save: start a new game.
     }
@@ -213,7 +229,7 @@ async function botMove(){
     const fen = game.fen();
     const thinking = bot.play(game, LEVELS[level]);
     // With Analiz on, the user's move gets its label before the bot answers.
-    while(showEval && moves.length && game.fen() === fen && labelAt(moves.length - 1) === undefined && !failedEngines.has("analyst")) await wait(30);
+    while(showEval && moves.length && game.fen() === fen && labelAt(moves.length - 1) === undefined && !analysisFailed()) await wait(30);
     await wait(BOT_DELAY);
     const result = await thinking;
     // Taken back or replaced while the bot was thinking.
@@ -273,27 +289,31 @@ function showResult(){
 // The next position to evaluate: the one on screen first, then newest to oldest.
 function nextFen(){
     if(isPlayingOnline()) return undefined;
-    const needed = (game.isGameOver() ? fens.slice(0, -1) : fens).filter(fen => !evals[fen]);
-    const shown = fens[shownPly()];
-    return needed.includes(shown) ? shown : needed.at(-1);
+    const needed = (game.isGameOver() ? fens.slice(0, -1) : fens).filter(fen => !evals[fen] && !analysts.some(analyst => !analyst.failed && analyst.fen === fen));
+    // What is on screen first: the position, and the one before it for the label.
+    const ply = shownPly();
+    return [fens[ply], fens[ply - 1]].find(fen => needed.includes(fen)) ?? needed.at(-1);
 }
 
 // Runs even when Analiz is off, so turning it on, hints and the result window don't have to wait.
-async function evaluateAll(){
-    if(analysing){
-        // The position on screen shouldn't wait for an older one, which gets its turn again later.
-        if(nextFen() === fens[shownPly()] && nextFen() !== analysing) analyst.clear();
-        return;
-    }
-    while(analysing = nextFen()){
-        const fen = analysing;
-        const result = await analyst.analyse(fen, score => {
+function evaluateAll(){
+    analysts.forEach(evaluate);
+}
+
+async function evaluate(analyst){
+    if(analyst.fen || analyst.failed) return;
+    while(true){
+        analyst.fen = null;
+        const fen = nextFen();
+        if(!fen) return;
+        analyst.fen = fen;
+        const result = await analyst.engine.analyse(fen, score => {
             live = { fen, score };
             if(fen === fens[shownPly()]) renderScore(score);
         });
         if(!result) continue; // cleared
         evals[fen] = result;
-        save();
+        saveEvals();
         render();
     }
 }
@@ -327,6 +347,7 @@ function look(ply, animate = true){
     premoves = [];
     hint = 0;
     drawings.clear();
+    save(); // a phone may drop the page while the user is in another app
     render();
     evaluateAll();
     if(!animate) return;
@@ -651,9 +672,9 @@ function renderResult(){
     $("result-opponent").textContent = opponentName();
     $("result-again").textContent = online ? rematchText() : "Tekrar oyna";
     $("result-again").disabled = !!online && !canRematch();
-    $("result-review").disabled = !moves.length || done < moves.length && !failedEngines.size;
+    $("result-review").disabled = !moves.length || done < moves.length && !analysisFailed();
     $("result-progress").hidden = done === moves.length;
-    $("result-progress").textContent = failedEngines.size ? "Motor yüklenemedi, hamleler incelenemedi." : `Hamleler inceleniyor… ${done}/${moves.length}`;
+    $("result-progress").textContent = analysisFailed() ? "Motor yüklenemedi, hamleler incelenemedi." : `Hamleler inceleniyor… ${done}/${moves.length}`;
     $("result-table").hidden = done < moves.length || !moves.length;
     $("result-graph").toggleAttribute("hidden", $("result-table").hidden);
     if($("result-table").hidden) return;
@@ -669,7 +690,7 @@ function renderResult(){
     };
     $("result-rows").replaceChildren();
     addRow(["İsabet"], sides.map(side => {
-        const value = accuracy(chances(), side, moves[0].color);
+        const value = accuracy(chances(), side, moves[0].color, moves.map((move, i) => evals[fens[i]]?.best === move.lan));
         return value === null ? "-" : `%${Math.round(value)}`;
     }));
     for(const label of Object.keys(ICONS)){
@@ -725,7 +746,7 @@ function comment(){
     const label = labelAt(i);
     const san = figurines(moves[i].san);
     const score = scoreAt(i + 1);
-    if(label === undefined) return { title: san, text: failedEngines.size ? "Motor yüklenemedi." : "Hesaplanıyor…" };
+    if(label === undefined) return { title: san, text: analysisFailed() ? "Motor yüklenemedi." : "Hesaplanıyor…" };
     if(!label) return { title: san, text: isForced(fens[i]) ? "Tek hamle." : "", score };
     const mine = moves[i].color === color;
     const best = evals[fens[i]].best;
@@ -872,9 +893,8 @@ function joinGame(id){
     mainLine = null;
     const token = playerToken();
     bot.clear();
-    analyst.clear();
+    analysts.forEach(analyst => analyst.engine.clear());
     showEval = false;
-    evals = {};
     game = new Chess();
     online = { id, connected: false, pending: null };
     online.connection = connect(id, token, receive, connected => {
@@ -891,7 +911,6 @@ function leaveGame(){
     online.connection.close();
     online = null;
     showEval = false;
-    evals = {};
     game = new Chess();
     history.replaceState(null, "", "/");
     restore();
@@ -1037,7 +1056,7 @@ function onlineStatus(){
 // --- panel ---
 
 function statusText(){
-    if(failedEngines.size && !isPlayingOnline()) return "Motor yüklenemedi, sayfayı yenile";
+    if((botFailed || analysisFailed()) && !isPlayingOnline()) return "Motor yüklenemedi, sayfayı yenile";
     if(online && !online.connected && !result()) return onlineStatus();
     if(variation) return "Motorun hattı";
     if(view !== null && !hint) return canMove() ? "Buradan oyna" : "Eski konum";
@@ -1424,10 +1443,16 @@ restoreSettings();
 applySettings();
 const invitation = new URLSearchParams(location.search).get("oyun");
 const isGameId = id => /^[a-z0-9]{10}$/.test(id);
-restore();
+try{
+    evals = JSON.parse(localStorage.getItem("evals")) ?? {};
+}catch{
+    // Unreadable: evaluate again.
+}
+const lookedAt = restore();
 if(isGameId(invitation)) joinGame(invitation);
 else{
     changed();
+    if(Number.isInteger(lookedAt)) look(lookedAt, false);
     let running = null;
     try{
         running = localStorage.getItem("online");
