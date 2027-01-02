@@ -37,6 +37,12 @@ export function boardResult(game){
     return { winner: null, reason };
 }
 
+// A lone king, bishop or knight can't win on time.
+export function canMate(board, color){
+    const pieces = board.board().flat().filter(piece => piece?.color === color && piece.type !== "k");
+    return pieces.length > 1 || (pieces.length === 1 && !"bn".includes(pieces[0].type));
+}
+
 // White's winning chance, 0-100 (Lichess formula).
 export function winPercent(score){
     if(score.over) return { "1-0": 100, "0-1": 0, "1/2-1/2": 50 }[score.over];

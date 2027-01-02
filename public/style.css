@@ -168,7 +168,8 @@ dialog::backdrop{ background: #0008; }
 #waiting[open], #invited[open], #confirm[open]{ width: min(360px, 94vw); display: grid; gap: 14px; text-align: center; }
 #waiting .plain, #invited .plain, #resume{ padding: 9px; }
 #link{ width: 100%; padding: 10px; font: inherit; text-align: center; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; }
-#times label{ flex-basis: 22%; }
+#times label, #clocks label{ flex-basis: 22%; }
+#clocks{ margin-top: 8px; }
 legend small{ color: var(--muted); }
 #settings{ width: min(360px, 94vw); }
 #setup-form, #settings-form{ display: grid; gap: 12px; }

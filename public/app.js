@@ -2,7 +2,7 @@ import { Chess } from "./vendor/chess.js";
 import { createEngine } from "./engine.js";
 import { connect, createGame, playerToken } from "./online.js";
 import { playSound } from "./sound.js";
-import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, clockText, exportPgn, finalScore, hangingPiece, material, moveLabel, nextKeyPly, parseGame, premoveBoard, premoveTargets, scoreText, towards, undoCount, winPercent } from "./logic.js";
+import { LEVELS, accuracy, arrowPoints, boardResult, bookLength, canMate, clockText, exportPgn, finalScore, hangingPiece, material, moveLabel, nextKeyPly, parseGame, premoveBoard, premoveTargets, scoreText, towards, undoCount, winPercent } from "./logic.js";
 
 const $ = id => document.getElementById(id);
 const PIECES = { p: "piyon", n: "at", b: "fil", r: "kale", q: "vezir", k: "şah" };
@@ -53,7 +53,10 @@ const BOARDS = ["gray", "brown", "green", "blue"];
 const settings = { board: BOARDS[0], theme: "", volume: .8, badges: true, targets: true, coordinates: true, animation: true, premove: true };
 let evals = {}; // FEN -> { score, best, second, line }. Keyed by position, so a late result is never wrong.
 const KEPT_EVALS = 2000; // about 400 KB of localStorage
-let mainLine = null; // { pgn, ply }: the game as it was before the user played on from an old position, and where that was
+// The clock of a game against the bot, null without one: { minutes, increment, left: { w, b }, flagged }
+let timer = null;
+let turnStart = 0; // when the side to move started using its time
+let mainLine = null; // { pgn, ply, timer }: the game as it was before the user played on from an old position, and where that was
 let view = null; // ply being looked at, null = the live position
 // In a review, a line shown instead of the game: { fens, moves, at, score, best, explaining }.
 let variation = null;
@@ -110,7 +113,55 @@ function isPlayingOnline(){
 }
 
 function result(){
-    return online ? online.result ?? null : boardResult(game);
+    if(online) return online.result ?? null;
+    if(!timer?.flagged) return boardResult(game);
+    const winner = timer.flagged === "w" ? "b" : "w";
+    return { winner: canMate(game, winner) ? winner : null, reason: "time" };
+}
+
+// "5+3" -> a full clock, "0+0" -> none.
+function newTimer(value){
+    const [minutes, increment] = value.split("+").map(Number);
+    turnStart = performance.now();
+    return minutes ? { minutes, increment, left: { w: minutes * 60000, b: minutes * 60000 }, flagged: null } : null;
+}
+
+const timerValue = () => timer ? `${timer.minutes}+${timer.increment}` : "0+0";
+
+// Like online: the clocks start once both sides have moved.
+function timerRunning(){
+    return !online && !!timer && !timer.flagged && !game.isGameOver() && moves.length >= 2;
+}
+
+// Takes the time used so far from the side to move.
+function charge(){
+    if(timerRunning()) timer.left[game.turn()] = clockOf(game.turn());
+    turnStart = performance.now();
+}
+
+// Call before a move is made against the bot.
+function press(){
+    if(online || !timer) return;
+    charge();
+    if(moves.length >= 2) timer.left[game.turn()] += timer.increment * 1000;
+}
+
+// Call before going back. From a finished game it is just practice, without a clock.
+function beforeRewind(){
+    charge();
+    if(!online && result()) timer = null;
+}
+
+function flag(){
+    timer.left[game.turn()] = 0;
+    timer.flagged = game.turn();
+    bot.clear();
+    selected = null;
+    premoves = [];
+    if(drag) endDrag();
+    save();
+    render();
+    ended();
 }
 
 // The position on the board: the live one, or an old one.
@@ -151,8 +202,9 @@ function canMove(){
 
 function save(){
     if(online) return; // the server keeps it, and the game against the bot stays saved
+    const clock = timer && { ...timer, left: { w: clockOf("w"), b: clockOf("b") } };
     try{
-        localStorage.setItem("game", JSON.stringify({ pgn, view, mainLine, color, level, showEval }));
+        localStorage.setItem("game", JSON.stringify({ pgn, view, mainLine, color, level, showEval, timer: clock }));
     }catch{
         // Storage is full or blocked: the game still works, it just won't survive a reload.
     }
@@ -190,6 +242,8 @@ function restore(){
         ({ color, level } = saved);
         mainLine = saved.mainLine?.pgn ? saved.mainLine : null;
         showEval = saved.showEval === true;
+        timer = saved.timer?.left ? saved.timer : null;
+        turnStart = performance.now(); // the time away doesn't count
         return saved.view; // the move that was being looked at
     }catch{
         // Unreadable save: start a new game.
@@ -202,7 +256,7 @@ function hasSavedGame(){
         const saved = JSON.parse(localStorage.getItem("game"));
         const loaded = new Chess();
         loaded.loadPgn(saved.pgn);
-        return !!saved.mainLine || loaded.history().length > 0 && !loaded.isGameOver();
+        return !!saved.mainLine || loaded.history().length > 0 && !loaded.isGameOver() && !saved.timer?.flagged;
     }catch{
         return false;
     }
@@ -225,16 +279,18 @@ function changed(){
 
 async function botMove(){
     bot.clear();
-    if(online || game.turn() === color || game.isGameOver()) return;
+    if(online || game.turn() === color || game.isGameOver() || timer?.flagged) return;
     const fen = game.fen();
     const thinking = bot.play(game, LEVELS[level]);
     // With Analiz on, the user's move gets its label before the bot answers.
     while(showEval && moves.length && game.fen() === fen && labelAt(moves.length - 1) === undefined && !analysisFailed()) await wait(30);
     await wait(BOT_DELAY);
     const result = await thinking;
+    renderClocks(); // the bot can run out of time too
     // Taken back or replaced while the bot was thinking.
-    if(!result || game.fen() !== fen || game.turn() === color) return;
+    if(!result || game.fen() !== fen || game.turn() === color || timer?.flagged) return;
     const legal = game.moves();
+    press();
     const move = game.move(Math.random() < LEVELS[level].random ? legal[Math.floor(Math.random() * legal.length)] : result.best);
     opponentMoved(move);
 }
@@ -333,6 +389,7 @@ function showHint(){
 
 function takeBack(){
     const undone = moves.slice(moves.length - undoCount(moves.length, game.turn(), color));
+    beforeRewind();
     for(const move of undone) game.undo();
     changed();
     for(const move of undone) slide(move, true);
@@ -367,6 +424,7 @@ function applySettings(){
 
 async function tryMove(from, to, dragged = false, promoteTo){
     selected = null;
+    if(!online) renderClocks(); // notices a time that has just run out
     if(canPremove()){
         const piece = ownPosition().get(from);
         if(piece?.color === color && premoveTargets(piece, from).includes(to)) premoves.push({ from, to });
@@ -381,9 +439,12 @@ async function tryMove(from, to, dragged = false, promoteTo){
     if(view !== null){
         // The move that was played anyway: just go on through the game.
         if(moves[view].lan === from + to + (promotion || "")) return look(view + 1, !dragged);
-        mainLine ??= { pgn, ply: view };
+        charge();
+        mainLine ??= { pgn, ply: view, timer: structuredClone(timer) };
+        beforeRewind();
         for(let i = moves.length; i > view; i--) game.undo();
     }
+    press();
     const played = game.move({ from, to, promotion });
     changed();
     if(!dragged) slide();
@@ -913,6 +974,7 @@ function leaveGame(){
     showEval = false;
     game = new Chess();
     history.replaceState(null, "", "/");
+    timer = null;
     restore();
     changed();
 }
@@ -995,6 +1057,7 @@ function sendMove(message){
 
 // Milliseconds left; counts on between two messages from the server.
 function clockOf(side){
+    if(!online) return Math.max(0, timer.left[side] - (timerRunning() && game.turn() === side ? performance.now() - turnStart : 0));
     const ticking = online.running && !online.result && game.turn() === side;
     return Math.max(0, online.clocks[side] - (ticking ? performance.now() - online.at : 0));
 }
@@ -1002,15 +1065,18 @@ function clockOf(side){
 function renderClocks(){
     for(const [id, side] of [["you-clock", color], ["bot-clock", color === "w" ? "b" : "w"]]){
         const clock = $(id);
-        clock.hidden = !online?.clocks || !online.minutes;
+        clock.hidden = online ? !online.clocks || !online.minutes : !timer;
         if(clock.hidden) continue;
         const left = clockOf(side);
         const text = clockText(left);
         if(clock.textContent !== text) clock.textContent = text;
-        clock.classList.toggle("active", online.running && !online.result && game.turn() === side);
+        const running = online ? online.running && !online.result : timerRunning();
+        clock.classList.toggle("active", running && game.turn() === side);
         clock.classList.toggle("low", left < 20000);
-        // The server ends the game by itself; asking makes sure it does so right away.
-        if(left === 0 && !online.result && online.flagged !== moves.length){
+        if(!online){
+            if(left === 0 && running && game.turn() === side) return flag();
+        }else if(left === 0 && !online.result && online.flagged !== moves.length){
+            // The server ends the game by itself; asking makes sure it does so right away.
             online.flagged = moves.length;
             online.connection.send({ type: "flag" });
         }
@@ -1238,6 +1304,8 @@ $("main-line").onclick = () => {
     game = new Chess();
     const { pgn: original, ply } = mainLine;
     game.loadPgn(original);
+    timer = mainLine.timer ?? null;
+    turnStart = performance.now();
     mainLine = null;
     changed();
     look(ply); // back to where the user left it
@@ -1265,7 +1333,9 @@ $("show-eval").onclick = () => {
 $("new").onclick = () => {
     const { elements } = $("setup-form");
     elements.opponent.value = online ? "friend" : "bot";
-    elements.color.value = online ? "random" : color;
+    elements.color.value = online ? "random" : botColor();
+    elements.clock.value = online ? "0+0" : timerValue();
+    $("bot-time").open = false;
     elements.level.value = level;
     elements.time.value = online ? `${online.minutes}+${online.increment}` : "5+3";
     $("text").value = "";
@@ -1277,17 +1347,27 @@ $("new").onclick = () => {
 // The fields that fit the chosen opponent.
 function renderSetup(){
     const friend = $("setup-form").elements.opponent.value === "friend";
-    $("levels").hidden = $("paste").hidden = friend;
+    $("levels").hidden = $("paste").hidden = $("bot-time").hidden = friend;
+    const time = $("setup-form").elements.clock.value;
+    $("bot-time").firstElementChild.textContent = time === "0+0" ? "Süreli oyna" : `Süreli oyna · ${time}`;
     $("times").hidden = !friend;
     $("start").textContent = friend ? "Link oluştur" : "Başla";
     // A game against a friend leaves the saved one alone.
     $("setup-warning").hidden = friend || !(online ? hasSavedGame() : mainLine || moves.length && !game.isGameOver());
     $("resume").hidden = !online || !hasSavedGame();
 }
+// "Rastgele" stays chosen until it is changed.
+function botColor(){
+    try{
+        if(localStorage.getItem("randomColor")) return "random";
+    }catch{}
+    return color;
+}
 $("setup-form").onchange = event => {
+    if(event.target.name === "clock") return renderSetup();
     if(event.target.name !== "opponent") return;
     $("setup-error").textContent = "";
-    $("setup-form").elements.color.value = event.target.value === "friend" ? "random" : color;
+    $("setup-form").elements.color.value = event.target.value === "friend" ? "random" : botColor();
     renderSetup();
 };
 $("result-again").onclick = () => {
@@ -1295,6 +1375,7 @@ $("result-again").onclick = () => {
     $("result").close();
     if(mainLine) return $("new").click(); // asks first: the original game would be gone
     game = new Chess();
+    timer = newTimer(timerValue());
     changed();
 };
 $("result-new").onclick = () => {
@@ -1406,6 +1487,10 @@ $("setup-form").onsubmit = async event => {
     mainLine = null;
     color = elements.color.value === "random" ? (Math.random() < .5 ? "w" : "b") : elements.color.value;
     level = Number(elements.level.value);
+    timer = newTimer(elements.clock.value);
+    try{
+        localStorage.setItem("randomColor", elements.color.value === "random" ? "1" : "");
+    }catch{}
     $("text").value = "";
     $("setup").close();
     changed();
@@ -1429,16 +1514,17 @@ for(const n of Object.keys(LEVELS)){
     label.append(input, n, name);
     $("levels").append(label);
 }
-for(const [time, name] of Object.entries(TIMES)){
+for(const [list, field] of [["times", "time"], ["clocks", "clock"]]) for(const [time, name] of Object.entries(TIMES)){
     const label = document.createElement("label");
     const input = document.createElement("input");
-    Object.assign(input, { type: "radio", name: "time", value: time });
+    Object.assign(input, { type: "radio", name: field, value: time });
     const small = document.createElement("small");
     small.textContent = name;
     label.append(input, ...(time === "0+0" ? ["∞"] : [time]), small);
-    $("times").append(label);
+    $(list).append(label);
 }
-setInterval(() => online && renderClocks(), 100);
+setInterval(renderClocks, 100);
+document.addEventListener("visibilitychange", () => save()); // a closed page pauses the clock
 restoreSettings();
 applySettings();
 const invitation = new URLSearchParams(location.search).get("oyun");

@@ -1,6 +1,8 @@
 // The rules of one online game, as functions on a plain object that can be stored. No network here, so node --test covers it.
 import { Chess } from "../public/vendor/chess.js";
-import { boardResult } from "../public/logic.js";
+import { boardResult, canMate } from "../public/logic.js";
+
+export { canMate };
 
 export const other = color => color === "w" ? "b" : "w";
 
@@ -58,12 +60,6 @@ export function isRunning(room){
 
 export function clockOf(room, color, now){
     return Math.max(0, room.clocks[color] - (isRunning(room) && turnOf(room) === color ? now - room.turnAt : 0));
-}
-
-// A lone king, bishop or knight can't win on time.
-export function canMate(board, color){
-    const pieces = board.board().flat().filter(piece => piece?.color === color && piece.type !== "k");
-    return pieces.length > 1 || (pieces.length === 1 && !"bn".includes(pieces[0].type));
 }
 
 // Ends the game if the side to move has run out of time. True if it did.
